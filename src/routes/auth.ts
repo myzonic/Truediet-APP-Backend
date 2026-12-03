@@ -436,7 +436,7 @@ async function verifyTokenAndMarkEmailVerified(token: string) {
   if (!verificationRow) {
     return { ok: false, code: "INVALID_TOKEN", message: "This verification link is invalid or has already been used." };
   }
-  if (verificationRow.expiresAt < now) {
+  if (new Date(verificationRow.expiresAt as any).getTime() < now.getTime()) {
     await drizzleDB.delete(verification).where(eq(verification.id, verificationRow.id));
     return { ok: false, code: "TOKEN_EXPIRED", message: "This verification link has expired. Request a new one from the app." };
   }
@@ -641,7 +641,7 @@ auth.post("/reset-password", async (c) => {
         400
       );
     }
-    if (verificationRow.expiresAt < now) {
+    if (new Date(verificationRow.expiresAt as any).getTime() < now.getTime()) {
       await drizzleDB.delete(verification).where(eq(verification.id, verificationRow.id));
       return c.json(
         { status: false, success: false, code: "TOKEN_EXPIRED", error: "invalid_token", message: "This reset link has expired. Request a new reset link from the app." },
@@ -799,7 +799,7 @@ auth.get("/google/callback", async (c) => {
     if (stateRow) {
       appRedirect = stateRow.value || appRedirect;
       await drizzleDB.delete(verification).where(eq(verification.id, stateRow.id));
-      if (stateRow.expiresAt < new Date()) {
+      if (new Date(stateRow.expiresAt as any).getTime() < Date.now()) {
         return c.redirect(`${appRedirect}?error=${encodeURIComponent("Google sign-in session expired. Please try again.")}`, 302);
       }
     } else {
