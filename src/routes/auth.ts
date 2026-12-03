@@ -856,6 +856,7 @@ auth.get("/google/callback", async (c) => {
     let targetUser = existingGoogleAccount[0]
       ? await getUserById(existingGoogleAccount[0].userId)
       : null;
+    let isNewUser = false;
 
     // 2. Otherwise check if a user with this email exists and link safely
     if (!targetUser) {
@@ -871,6 +872,7 @@ auth.get("/google/callback", async (c) => {
           .where(eq(user.id, targetUser.id));
       } else {
         // 3. First-time Google user: create user + profile
+        isNewUser = true;
         const newUserId = crypto.randomUUID();
         const [createdUser] = await drizzleDB
           .insert(user)
@@ -908,7 +910,8 @@ auth.get("/google/callback", async (c) => {
     const sep = appRedirect.includes("?") ? "&" : "?";
     const redirectTarget =
       `${appRedirect}${sep}token=${encodeURIComponent(issued.token)}` +
-      `&sessionToken=${encodeURIComponent(issued.session.token)}`;
+      `&sessionToken=${encodeURIComponent(issued.session.token)}` +
+      `&isNewUser=${isNewUser ? "1" : "0"}`;
 
     return c.redirect(redirectTarget, 302);
   } catch (error: any) {
