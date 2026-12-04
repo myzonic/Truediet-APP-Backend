@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { fetchCalSlots, getCalConfigData, isCalConfigured, makeCalBooking } from '../lib/cal.js';
-import { getAuthUserFromRequest } from '../lib/session.js';
+import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse, isUnverifiedUser } from '../lib/session.js';
 
 type Variables = {
   user?: { id: string; name: string; email: string };
@@ -43,9 +43,12 @@ calRoutes.post('/bookings', async (c) => {
 
   // Booking a real appointment on a dietitian's calendar must be tied to a
   // real account, otherwise anyone could book or spam the calendar.
-  const user = await getAuthUserFromRequest(c);
+  const user = await getVerifiedAuthUserFromRequest(c);
   if (!user) {
     return c.json({ error: 'unauthorized', message: 'Authentication required' }, 401);
+  }
+  if (isUnverifiedUser(user)) {
+    return unverifiedEmailResponse(c);
   }
 
   const body = await c.req.json().catch(() => ({}));

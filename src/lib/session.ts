@@ -51,3 +51,34 @@ export async function getAuthUserFromRequest(c: any): Promise<any | null> {
 
   return null;
 }
+
+/**
+ * Resolves the current member and enforces email verification for
+ * email/password accounts. Google-linked accounts are marked verified by the
+ * OAuth callback, so this blocks only unverified accounts.
+ *
+ * Returns a sentinel when an otherwise valid session belongs to an unverified
+ * account so callers can send a distinct 403 instead of treating it as a
+ * missing session.
+ */
+export async function getVerifiedAuthUserFromRequest(c: any): Promise<any | null> {
+  const user = await getAuthUserFromRequest(c);
+  if (!user) return null;
+  if (user.emailVerified === false) return { __unverified: true, id: user.id, email: user.email };
+  return user;
+}
+
+export function isUnverifiedUser(user: any): boolean {
+  return Boolean(user && user.__unverified === true);
+}
+
+export function unverifiedEmailResponse(c: any) {
+  return c.json(
+    {
+      error: "email_not_verified",
+      code: "EMAIL_NOT_VERIFIED",
+      message: "Please verify your email address before accessing this feature. Check your inbox for the verification link.",
+    },
+    403
+  );
+}

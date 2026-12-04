@@ -17,7 +17,7 @@ import {
   worksheetResponse,
 } from "../db/schema.js";
 import { parseLimit } from "../lib/validation.js";
-import { getAuthUserFromRequest } from "../lib/session.js";
+import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse, isUnverifiedUser } from "../lib/session.js";
 import { and, desc, eq, ilike } from "drizzle-orm";
 
 export const resourceRoutes = new Hono<{
@@ -150,9 +150,12 @@ resourceRoutes.get("/search", async (c) => {
 // POST /api/resource/progress/:slug -> record that the member opened a resource
 // (used by "Continue where you left off").
 resourceRoutes.post("/progress/:slug", async (c) => {
-  const user = await getAuthUserFromRequest(c);
+  const user = await getVerifiedAuthUserFromRequest(c);
   if (!user) {
     return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  }
+  if (isUnverifiedUser(user)) {
+    return unverifiedEmailResponse(c);
   }
   const slug = c.req.param("slug");
   const [row] = await db.select().from(content).where(eq(content.slug, slug)).limit(1);
@@ -206,7 +209,17 @@ resourceRoutes.post("/progress/:slug", async (c) => {
 // =====================================================================
 
 async function memberUser(c: any) {
-  return getAuthUserFromRequest(c);
+  return getVerifiedAuthUserFromRequest(c);
+}
+
+/**
+ * Public resource reads still work without a session. When a bearer token
+ * belongs to an unverified account, treat it as anonymous instead of exposing
+ * that account's saved answers/progress.
+ */
+async function optionalMemberUser(c: any) {
+  const user = await memberUser(c);
+  return isUnverifiedUser(user) ? null : user;
 }
 
 function parseBody(c: any) {
@@ -269,6 +282,7 @@ const MEAL_TYPES = new Set(["breakfast", "lunch", "dinner", "snack"]);
 resourceRoutes.get("/meal-plans", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const rows = await db
     .select()
@@ -291,6 +305,7 @@ resourceRoutes.get("/meal-plans", async (c) => {
 resourceRoutes.post("/meal-plans", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const body = await parseBody(c);
   const name = typeof body.name === "string" ? body.name.trim() : "";
@@ -317,6 +332,7 @@ resourceRoutes.post("/meal-plans", async (c) => {
 resourceRoutes.get("/meal-plans/:id", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const [plan] = await db
     .select()
@@ -338,6 +354,7 @@ resourceRoutes.get("/meal-plans/:id", async (c) => {
 resourceRoutes.patch("/meal-plans/:id", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const [existing] = await db
     .select()
@@ -365,6 +382,7 @@ resourceRoutes.patch("/meal-plans/:id", async (c) => {
 resourceRoutes.delete("/meal-plans/:id", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const deleted = await db
     .delete(mealPlan)
@@ -379,6 +397,7 @@ resourceRoutes.delete("/meal-plans/:id", async (c) => {
 resourceRoutes.put("/meal-plans/:id/entries", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const [plan] = await db
     .select()
@@ -437,6 +456,7 @@ resourceRoutes.put("/meal-plans/:id/entries", async (c) => {
 resourceRoutes.delete("/meal-plans/:id/entries/:entryId", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const [plan] = await db
     .select({ id: mealPlan.id })
@@ -458,6 +478,7 @@ resourceRoutes.delete("/meal-plans/:id/entries/:entryId", async (c) => {
 resourceRoutes.post("/meal-plans/:id/grocery-list", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const [plan] = await db
     .select()
@@ -496,6 +517,7 @@ resourceRoutes.post("/meal-plans/:id/grocery-list", async (c) => {
 resourceRoutes.get("/grocery-lists", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const rows = await db
     .select()
@@ -519,6 +541,7 @@ resourceRoutes.get("/grocery-lists", async (c) => {
 resourceRoutes.post("/grocery-lists", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const body = await parseBody(c);
   const name = typeof body.name === "string" ? body.name.trim() : "";
@@ -544,6 +567,7 @@ resourceRoutes.post("/grocery-lists", async (c) => {
 resourceRoutes.get("/grocery-lists/:id", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const [row] = await db
     .select()
@@ -560,6 +584,7 @@ resourceRoutes.get("/grocery-lists/:id", async (c) => {
 resourceRoutes.patch("/grocery-lists/:id", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const [existing] = await db
     .select()
@@ -585,6 +610,7 @@ resourceRoutes.patch("/grocery-lists/:id", async (c) => {
 resourceRoutes.delete("/grocery-lists/:id", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const deleted = await db
     .delete(groceryList)
@@ -598,6 +624,7 @@ resourceRoutes.delete("/grocery-lists/:id", async (c) => {
 resourceRoutes.post("/grocery-lists/:id/items", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const [row] = await db
     .select({ id: groceryList.id })
@@ -633,6 +660,7 @@ resourceRoutes.post("/grocery-lists/:id/items", async (c) => {
 resourceRoutes.patch("/grocery-lists/:id/items/:itemId", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const [list] = await db
     .select({ id: groceryList.id })
@@ -669,6 +697,7 @@ resourceRoutes.patch("/grocery-lists/:id/items/:itemId", async (c) => {
 resourceRoutes.delete("/grocery-lists/:id/items/:itemId", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const [list] = await db
     .select({ id: groceryList.id })
@@ -691,6 +720,7 @@ resourceRoutes.delete("/grocery-lists/:id/items/:itemId", async (c) => {
 resourceRoutes.post("/grocery-lists/:id/clear-checked", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const [list] = await db
     .select({ id: groceryList.id })
@@ -723,7 +753,7 @@ function worksheetShape(row: typeof worksheet.$inferSelect) {
 // completion state when a bearer token is present.
 resourceRoutes.get("/worksheets", async (c) => {
   const rows = await db.select().from(worksheet).where(eq(worksheet.isActive, true)).orderBy(worksheet.category, worksheet.title);
-  const user = await memberUser(c);
+  const user = await optionalMemberUser(c);
 
   const items = [];
   for (const row of rows) {
@@ -750,7 +780,7 @@ resourceRoutes.get("/worksheets/:slug", async (c) => {
 
   let answers: Record<string, unknown> = {};
   let completed = false;
-  const user = await memberUser(c);
+  const user = await optionalMemberUser(c);
   if (user) {
     const [response] = await db
       .select()
@@ -769,6 +799,7 @@ resourceRoutes.get("/worksheets/:slug", async (c) => {
 resourceRoutes.put("/worksheets/:slug/answers", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const [row] = await db.select().from(worksheet).where(eq(worksheet.slug, c.req.param("slug"))).limit(1);
   if (!row) return c.json({ error: "not_found", message: "Worksheet not found" }, 404);
@@ -811,7 +842,7 @@ function checklistShape(row: typeof checklist.$inferSelect) {
 // GET /api/resource/checklists -> active checklists with per-user progress.
 resourceRoutes.get("/checklists", async (c) => {
   const rows = await db.select().from(checklist).where(eq(checklist.isActive, true)).orderBy(checklist.category, checklist.title);
-  const user = await memberUser(c);
+  const user = await optionalMemberUser(c);
 
   const items = [];
   for (const row of rows) {
@@ -840,7 +871,7 @@ resourceRoutes.get("/checklists/:slug", async (c) => {
   if (!row) return c.json({ error: "not_found", message: "Checklist not found" }, 404);
 
   let checked: Record<string, boolean> = {};
-  const user = await memberUser(c);
+  const user = await optionalMemberUser(c);
   if (user) {
     const [progress] = await db
       .select()
@@ -856,6 +887,7 @@ resourceRoutes.get("/checklists/:slug", async (c) => {
 resourceRoutes.post("/checklists/:slug/toggle", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const [row] = await db.select().from(checklist).where(eq(checklist.slug, c.req.param("slug"))).limit(1);
   if (!row) return c.json({ error: "not_found", message: "Checklist not found" }, 404);
@@ -921,6 +953,7 @@ resourceRoutes.get("/templates/:slug", async (c) => {
 resourceRoutes.get("/progress", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const limit = parseLimit(c.req.query("limit"));
   const rows = await db
@@ -951,6 +984,7 @@ resourceRoutes.get("/progress", async (c) => {
 resourceRoutes.put("/progress/:slug", async (c) => {
   const user = await memberUser(c);
   if (!user) return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  if (isUnverifiedUser(user)) return unverifiedEmailResponse(c);
 
   const slug = c.req.param("slug");
   const body = await parseBody(c);
@@ -998,9 +1032,12 @@ resourceRoutes.get("/:slug", async (c) => {
   }
 
   if (row.isPremium) {
-    const user = await getAuthUserFromRequest(c);
+    const user = await getVerifiedAuthUserFromRequest(c);
     if (!user) {
       return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+    }
+    if (isUnverifiedUser(user)) {
+      return unverifiedEmailResponse(c);
     }
     const [entitled] = await db
       .select({ key: entitlement.key })

@@ -6,7 +6,7 @@ import { getUserByEmail, getUserById } from "../db/queries.js";
 import { user, session, profile, verification, account } from "../db/schema.js";
 import { sendAuthEmail, isEmailConfigured, describeTransport } from "../lib/email.js";
 import { passwordResetEmail, emailVerificationEmail } from "../lib/email-templates.js";
-import { getAuthUserFromRequest } from "../lib/session.js";
+import { getAuthUserFromRequest, getVerifiedAuthUserFromRequest, unverifiedEmailResponse, isUnverifiedUser } from "../lib/session.js";
 
 const auth = new Hono();
 
@@ -342,9 +342,12 @@ auth.post("/refresh", async (c) => {
 
 // GET /api/auth/me
 auth.get("/me", async (c) => {
-  const userRecord = await getAuthUserFromRequest(c);
+  const userRecord = await getVerifiedAuthUserFromRequest(c);
   if (!userRecord) {
     return c.json({ error: "unauthorized", message: "Invalid or expired token" }, 401);
+  }
+  if (isUnverifiedUser(userRecord)) {
+    return unverifiedEmailResponse(c);
   }
 
   return c.json({
@@ -387,9 +390,12 @@ auth.get("/session", async (c) => {
 
 // PATCH /api/auth/profile -> update user's full name
 auth.patch("/profile", async (c) => {
-  const userRecord = await getAuthUserFromRequest(c);
+  const userRecord = await getVerifiedAuthUserFromRequest(c);
   if (!userRecord) {
     return c.json({ error: "unauthorized", message: "Invalid or expired token" }, 401);
+  }
+  if (isUnverifiedUser(userRecord)) {
+    return unverifiedEmailResponse(c);
   }
 
   try {
@@ -674,9 +680,12 @@ auth.post("/reset-password", async (c) => {
 
 // POST /api/auth/change-password
 auth.post("/change-password", async (c) => {
-  const userRecord = await getAuthUserFromRequest(c);
+  const userRecord = await getVerifiedAuthUserFromRequest(c);
   if (!userRecord) {
     return c.json({ error: "unauthorized", message: "Invalid or expired token" }, 401);
+  }
+  if (isUnverifiedUser(userRecord)) {
+    return unverifiedEmailResponse(c);
   }
 
   try {
@@ -922,9 +931,12 @@ auth.get("/google/callback", async (c) => {
 
 // GET /api/auth/sessions
 auth.get("/sessions", async (c) => {
-  const userRecord = await getAuthUserFromRequest(c);
+  const userRecord = await getVerifiedAuthUserFromRequest(c);
   if (!userRecord) {
     return c.json({ error: "unauthorized", message: "Invalid or expired token" }, 401);
+  }
+  if (isUnverifiedUser(userRecord)) {
+    return unverifiedEmailResponse(c);
   }
 
   try {
@@ -938,9 +950,12 @@ auth.get("/sessions", async (c) => {
 
 // DELETE /api/auth/sessions/:id
 auth.delete("/sessions/:id", async (c) => {
-  const userRecord = await getAuthUserFromRequest(c);
+  const userRecord = await getVerifiedAuthUserFromRequest(c);
   if (!userRecord) {
     return c.json({ error: "unauthorized", message: "Invalid or expired token" }, 401);
+  }
+  if (isUnverifiedUser(userRecord)) {
+    return unverifiedEmailResponse(c);
   }
 
   try {

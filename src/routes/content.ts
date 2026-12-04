@@ -3,7 +3,7 @@ import { db } from "../db/index.js";
 import { content, entitlement, subscription } from "../db/schema.js";
 import { parseLimit } from "../lib/validation.js";
 import { and, desc, eq, ilike } from "drizzle-orm";
-import { getAuthUserFromRequest } from "../lib/session.js";
+import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse, isUnverifiedUser } from "../lib/session.js";
 
 type Variables = {
   user: { id: string; name: string; email: string; image?: string | null };
@@ -82,9 +82,12 @@ contentRoutes.get("/:slug", async (c) => {
   }
 
   if (row.isPremium) {
-    const user = await getAuthUserFromRequest(c);
+    const user = await getVerifiedAuthUserFromRequest(c);
     if (!user) {
       return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+    }
+    if (isUnverifiedUser(user)) {
+      return unverifiedEmailResponse(c);
     }
 
     // A premium body is only released when the account actually has access.

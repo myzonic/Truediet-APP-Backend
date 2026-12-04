@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { db } from "../db/index.js";
-import { getAuthUserFromRequest } from "../lib/session.js";
+import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse } from "../lib/session.js";
 import {
   user,
   profile,
@@ -27,9 +27,12 @@ export const accountRoutes = new Hono<{ Variables: Variables }>();
 
 // Middleware: Authenticate request using the custom bearer-JWT session
 accountRoutes.use("*", async (c, next) => {
-  const user = await getAuthUserFromRequest(c);
+  const user = await getVerifiedAuthUserFromRequest(c);
   if (!user) {
     return c.json({ error: "Unauthorized" }, 401);
+  }
+  if ((user as any).__unverified) {
+    return unverifiedEmailResponse(c);
   }
 
   c.set("user", { id: user.id, name: user.name, email: user.email, image: user.image });

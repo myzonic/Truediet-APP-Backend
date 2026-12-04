@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import { db } from "../db/index.js";
 import { notificationLog, pushToken } from "../db/schema.js";
 import { and, desc, eq, ne } from "drizzle-orm";
-import { getAuthUserFromRequest } from "../lib/session.js";
+import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse } from "../lib/session.js";
 
 type Variables = {
   user: { id: string; name: string; email: string; image?: string | null };
@@ -43,9 +43,12 @@ pushRoutes.use("*", async (c, next) => {
     return;
   }
 
-  const user = await getAuthUserFromRequest(c);
+  const user = await getVerifiedAuthUserFromRequest(c);
   if (!user) {
     return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  }
+  if ((user as any).__unverified) {
+    return unverifiedEmailResponse(c);
   }
   c.set("user", { id: user.id, name: user.name, email: user.email, image: user.image });
   c.set("session", { id: "", userId: user.id, token: "", expiresAt: new Date() });

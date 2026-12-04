@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { db } from "../db/index.js";
 import { entitlement, plan, subscription } from "../db/schema.js";
 import { and, eq } from "drizzle-orm";
-import { getAuthUserFromRequest } from "../lib/session.js";
+import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse } from "../lib/session.js";
 
 type Variables = {
   user: { id: string; name: string; email: string; image?: string | null };
@@ -18,7 +18,10 @@ function paymentsConfigured(): boolean {
 }
 
 async function currentUser(c: any) {
-  const user = await getAuthUserFromRequest(c);
+  const user = await getVerifiedAuthUserFromRequest(c);
+  if ((user as any)?.__unverified) {
+    return { __unverified: true };
+  }
   return user;
 }
 
@@ -50,6 +53,9 @@ subscriptionRoutes.get("/subscription", async (c) => {
   if (!user) {
     return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
   }
+  if ((user as any).__unverified) {
+    return unverifiedEmailResponse(c);
+  }
 
   const [sub] = await db.select().from(subscription).where(eq(subscription.userId, user.id)).limit(1);
   const keys = await entitlementsFor(user.id);
@@ -66,6 +72,9 @@ subscriptionRoutes.post("/subscription/checkout", async (c) => {
   const user = await currentUser(c);
   if (!user) {
     return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  }
+  if ((user as any).__unverified) {
+    return unverifiedEmailResponse(c);
   }
 
   const payload = await c.req.json().catch(() => ({}));

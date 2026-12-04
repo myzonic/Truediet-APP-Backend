@@ -3,7 +3,7 @@ import { db } from "../db/index.js";
 import { mealLog, hungerCheckin, weightEntry, preference } from "../db/schema.js";
 import { and, desc, eq, gte, lt } from "drizzle-orm";
 import { nextDay, parseLimit, resolveDay, validateMeal, validateRating, validateWeight } from "../lib/validation.js";
-import { getAuthUserFromRequest } from "../lib/session.js";
+import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse } from "../lib/session.js";
 
 type Variables = {
   user: { id: string; name: string; email: string; image?: string | null };
@@ -21,10 +21,13 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  * unrelated public endpoints such as `/api/content` and `/api/plans`.
  */
 async function requireSession(c: any, next: any) {
-  const user = await getAuthUserFromRequest(c);
+  const user = await getVerifiedAuthUserFromRequest(c);
 
   if (!user) {
     return c.json({ error: "Unauthorized" }, 401);
+  }
+  if ((user as any).__unverified) {
+    return unverifiedEmailResponse(c);
   }
 
   c.set("user", { id: user.id, name: user.name, email: user.email, image: user.image });

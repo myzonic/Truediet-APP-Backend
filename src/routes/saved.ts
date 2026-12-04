@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { db } from "../db/index.js";
 import { content, savedItem } from "../db/schema.js";
 import { and, desc, eq } from "drizzle-orm";
-import { getAuthUserFromRequest } from "../lib/session.js";
+import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse } from "../lib/session.js";
 
 type Variables = {
   user: { id: string; name: string; email: string; image?: string | null };
@@ -13,9 +13,12 @@ export const savedRoutes = new Hono<{ Variables: Variables }>();
 
 // Middleware: Authenticate request using the custom bearer-JWT session
 savedRoutes.use("*", async (c, next) => {
-  const user = await getAuthUserFromRequest(c);
+  const user = await getVerifiedAuthUserFromRequest(c);
   if (!user) {
     return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  }
+  if ((user as any).__unverified) {
+    return unverifiedEmailResponse(c);
   }
   c.set("user", { id: user.id, name: user.name, email: user.email, image: user.image });
   c.set("session", { id: "", userId: user.id, token: "", expiresAt: new Date() });
