@@ -196,13 +196,17 @@ voiceRoutes.post("/transcribe", async (c) => {
         filename = body.filename.trim();
       }
       if (typeof body?.mimeType === "string" && body.mimeType.trim()) {
-        mimeType = body.mimeType.trim();
+        // Browsers include codec parameters (e.g. audio/webm;codecs=opus).
+        // Keep the base media type when forwarding to the transcription API.
+        mimeType = body.mimeType.trim().split(";")[0].trim();
       }
       const b64 = typeof body?.audioBase64 === "string" ? body.audioBase64.trim() : "";
       if (!b64) {
         return c.json({ error: "invalid_audio", message: "No audio data was provided." }, 400);
       }
-      const stripped = b64.replace(/^data:[^;]+;base64,/, "");
+      // FileReader can produce data:audio/webm;codecs=opus;base64,... .
+      // Strip everything through the comma, not just data:audio/webm;base64,.
+      const stripped = b64.replace(/^data:[^,]*;base64,/i, "");
       audioBytes = new Uint8Array(Buffer.from(stripped, "base64"));
     }
   } catch {
