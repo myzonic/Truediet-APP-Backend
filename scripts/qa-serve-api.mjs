@@ -1,0 +1,126 @@
+/**
+ * Starts the isolated QA stack for Playwright and keeps it running:
+ *   1. disposable PostgreSQL on port 5433 (.pgdata-qa) - never production;
+ *   2. a freshly recreated `truediet_qa` database;
+ *   3. the real API server on port 3100 with migrations + seed;
+ *   4. synthetic users/sessions and webinars for Screen 26 journeys.
+ *
+ * Playwright's webServer lifecycle stops this process after the tests.
+ * A disposable staff key is set so staff authorization can be tested; it is
+ * not a production credential.
+ */
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import EmbeddedPostgres from 'embedded-postgres';
+import pg from 'pg';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const serverRoot = join(here, '..');
+const databaseDir = join(serverRoot, '.pgdata-qa');
+
+const QA_PG_PORT = Number(process.env.QA_PG_PORT) || 5433;
+const QA_DB = process.env.QA_PG_DATABASE || 'truediet_qa';
+const API_PORT = Number(process.env.QA_API_PORT) || 3100;
+const QA_URL = `postgresql://postgres:postgres@127.0.0.1:${QA_PG_PORT}/${QA_DB}`;
+export const QA_STAFF_KEY = 'qa-staff-key-not-a-production-secret';
+
+if (QA_DB === 'truediet' || !QA_URL.includes(`:${QA_PG_PORT}/`)) {
+  throw new Error(`Refusing to run: ${QA_URL} is not an isolated QA database.`);
+}
+
+const pgServer = new EmbeddedPostgres({
+  databaseDir,
+  user: 'postgres',
+  password: 'postgres',
+  port: QA_PG_PORT,
+  persistent: true,
+});
+
+let api;
+const shutdown = async () => {
+  if (api && api.exitCode === null) api.kill();
+  await pgServer.stop().catch(() => undefined);
+  process.exit(0);
+};
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+
+if (!existsSync(join(databaseDir, 'PG_VERSION'))) await pgServer.initialise();
+await pgServer.start();
+console.log(`QA PostgreSQL running on 127.0.0.1:${QA_PG_PORT}`);
+
+const admin = new pg.Pool({
+  connectionString: `postgresql://postgres:postgres@127.0.0.1:${QA_PG_PORT}/postgres`,
+});
+await admin.query(`DROP DATABASE IF EXISTS ${QA_DB} WITH (FORCE)`);
+await admin.query(`CREATE DATABASE ${QA_DB}`);
+await admin.end();
+console.log(`Recreated disposable database "${QA_DB}"`);
+
+api = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
+  cwd: serverRoot,
+  env: {
+    ...process.env,
+    DATABASE_URL: QA_URL,
+    PORT: String(API_PORT),
+    DIETITIAN_API_KEY: QA_STAFF_KEY,
+    TRUSTED_ORIGINS: 'http://127.0.0.1:8082,http://localhost:8082',
+  },
+  stdio: ['ignore', 'inherit', 'inherit'],
+});
+api.on('exit', (code) => {
+  if (code !== 0 && code !== null) void shutdown();
+});
+
+let healthy = false;
+for (let attempt = 0; attempt < 180; attempt += 1) {
+  if (api.exitCode !== null) break;
+  try {
+    const res = await fetch(`http://127.0.0.1:${API_PORT}/health`);
+    if (res.ok) {
+      healthy = true;
+      break;
+    }
+  } catch {
+    // not up yet
+  }
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+}
+if (!healthy) {
+  console.error('API server did not become healthy on the QA database');
+  await shutdown();
+}
+
+const qa = new pg.Pool({ connectionString: QA_URL });
+for (let i = 1; i <= 30; i += 1) {
+  const user = `qa-user-${String(i).padStart(2, '0')}`;
+  await qa.query(
+    `INSERT INTO "user" (id, name, email, email_verified) VALUES ($1, $2, $3, true)
+     ON CONFLICT (id) DO NOTHING`,
+    [user, `QA User ${i}`, `${user}@qa.local`]
+  );
+  await qa.query(
+    `INSERT INTO session (id, expires_at, token, user_id) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (id) DO NOTHING`,
+    [`qa-session-${i}`, new Date(Date.now() + 24 * 60 * 60 * 1000), `qa-token-${String(i).padStart(2, '0')}`, user]
+  );
+}
+for (const [slug, capacity] of [
+  ['qa-webinar-cap10', 10],
+  ['qa-webinar-unlimited', null],
+  ['qa-webinar-zero', 0],
+]) {
+  await qa.query(
+    `INSERT INTO content (slug, type, title, subtitle, capacity, join_url)
+     VALUES ($1, 'webinar', $2, 'QA synthetic webinar', $3, $4)
+     ON CONFLICT (slug) DO UPDATE SET capacity = EXCLUDED.capacity, join_url = EXCLUDED.join_url`,
+    [slug, `QA ${slug}`, capacity, `https://qa.example/join/${slug}`]
+  );
+}
+await qa.end();
+
+console.log(`QA API ready for Playwright on http://127.0.0.1:${API_PORT}`);
+// Keep the stack alive until Playwright stops this process.
+await new Promise(() => {});

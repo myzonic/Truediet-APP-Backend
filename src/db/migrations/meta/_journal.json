@@ -127,6 +127,13 @@
       "when": 1794959200000,
       "tag": "0017_resource_hub_seed",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795600000000,
+      "tag": "0018_webinar_details_and_capacity",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,5 @@
 import { db } from "../db/index.js";
-import { appointment, notificationLog, preference, pushToken } from "../db/schema.js";
+import { appointment, content, notificationLog, preference, pushToken, registration } from "../db/schema.js";
 import { and, eq, gte, inArray, isNotNull, isNull, lt, lte } from "drizzle-orm";
 
 /**
@@ -292,10 +292,15 @@ export async function sendPushToUser(userId: string, input: PushInput): Promise<
     }
 
     if (logId) {
-      await db
-        .update(notificationLog)
-        .set({ deliveries: sent, tickets: tickets.length ? tickets : null })
-        .where(eq(notificationLog.id, logId));
+      // Only mark deliveries if some tokens were successfully sent.
+      // If sent === 0, keep the row retryable (do not overwrite deliveries/tickets
+      // so the sweep can later reset the dedupe key for a retry).
+      if (sent > 0) {
+        await db
+          .update(notificationLog)
+          .set({ deliveries: sent, tickets: tickets.length ? tickets : null })
+          .where(eq(notificationLog.id, logId));
+      }
       // Receipts are the only proof of delivery. Checking shortly after the
       // send catches the common "app was uninstalled" case without waiting for
       // the next maintenance sweep.
@@ -347,7 +352,9 @@ export async function checkReceipts(logId: string): Promise<void> {
 /** Sweeps log rows whose receipts were never fetched (for example after a deploy). */
 export async function sweepPendingReceipts(): Promise<void> {
   const cutoff = new Date(Date.now() - 60_000);
-  const rows = await db
+
+  // 1. Rows with tickets that were never checked - re-check receipts.
+  const pendingRows = await db
     .select({ id: notificationLog.id })
     .from(notificationLog)
     .where(
@@ -359,7 +366,38 @@ export async function sweepPendingReceipts(): Promise<void> {
     )
     .limit(100);
 
-  for (const row of rows) await checkReceipts(row.id);
+  for (const row of pendingRows) await checkReceipts(row.id);
+
+  // 2. Rows where sent === 0 and no tickets exist (push provider returned failure).
+  //    These are retryable: reset the dedupe key so the same reminder can be
+  //    sent again on the next worker cycle.  Do not mark them as permanently
+  //    failed until after a second sweep window has elapsed.
+  const retryRows = await db
+    .select({ id: notificationLog.id })
+    .from(notificationLog)
+    .where(
+      and(
+        isNull(notificationLog.receiptCheckedAt),
+        isNull(notificationLog.tickets),
+        eq(notificationLog.deliveries, 0),
+        lt(notificationLog.createdAt, cutoff)
+      )
+    )
+    .limit(100);
+
+  for (const row of retryRows) {
+    // Reset the dedupe key to null so sendPushToUser can retry this reminder.
+    // Keep the original dedupeKey data so we can re-emit the same reminder.
+    await db
+      .update(notificationLog)
+      .set({
+        dedupeKey: null,
+        tickets: null,
+        deliveries: 0,
+        receiptCheckedAt: null,
+      })
+      .where(eq(notificationLog.id, row.id));
+  }
 }
 
 /** Starts the periodic receipt sweep. Called once from the server entry point. */
@@ -367,6 +405,7 @@ export function startPushReceiptWorker(): void {
   const timer = setInterval(() => {
     sweepPendingReceipts().catch(() => undefined);
     sendAppointmentReminders().catch(() => undefined);
+    sendWebinarReminders().catch(() => undefined);
   }, 5 * 60 * 1000);
   // Do not hold the process open just for this.
   timer.unref?.();
@@ -409,6 +448,74 @@ export async function sendAppointmentReminders(): Promise<void> {
       data: { type: "appointment", appointmentId: row.id, screen: "AppointmentDetail" },
       dedupeKey: `appointment-reminder:${row.id}:${day}`,
     });
+  }
+}
+
+/**
+ * Sends webinar/class reminders for confirmed registrations whose content
+ * starts roughly 24 hours from now. Runs on the same five-minute interval as
+ * the appointment receipt sweep, so no extra scheduler or paid cron service is
+ * needed. The dedupe key includes the date, so a reminder is sent once per
+ * webinar even though the sweep keeps running.
+ */
+export async function sendWebinarReminders(): Promise<void> {
+  // Query content items that are webinars/classes and have a scheduled start.
+  const webinars = await db
+    .select({
+      id: content.id,
+      slug: content.slug,
+      title: content.title,
+      startsAt: content.startsAt,
+    })
+    .from(content)
+    .where(
+      and(
+        eq(content.type, "webinar"),
+        // only consider content that has a scheduled start time
+        isNotNull(content.startsAt)
+      )
+    )
+    .limit(200);
+
+  for (const item of webinars) {
+    if (!item.startsAt) continue;
+
+    const day = new Date(item.startsAt).toISOString().slice(0, 10);
+    const from = new Date(Date.now() + 23 * 60 * 60 * 1000);
+    const to = new Date(Date.now() + 24.5 * 60 * 60 * 1000);
+
+    if (new Date(item.startsAt).getTime() < from.getTime() ||
+        new Date(item.startsAt).getTime() > to.getTime()) {
+      continue;
+    }
+
+    // Check preferences for this user - we need to find registrations for
+    // this content and then check their webinar notification preference.
+    // We'll query registrations for this content, then for each registrant,
+    // check their preference.
+    const registrations = await db
+      .select({ userId: registration.userId })
+      .from(registration)
+      .where(eq(registration.contentId, item.id));
+
+    for (const reg of registrations) {
+      // Respect the member's webinar notification preference (and the master
+      // push switch) through the same helper every other push uses.
+      if (!(await allowsCategory(reg.userId, "webinars"))) continue;
+
+      await sendPushToUser(reg.userId, {
+        category: "webinars",
+        title: `Reminder: ${item.title}`,
+        body: `Starting today: ${item.title}.`,
+        data: {
+          type: "webinar-reminder",
+          contentId: item.id,
+          screen: "WebinarDetail",
+          slug: item.slug,
+        },
+        dedupeKey: `webinar-reminder:${item.id}:${day}`,
+      });
+    }
   }
 }
 

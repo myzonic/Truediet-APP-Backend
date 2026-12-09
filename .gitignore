@@ -6,4 +6,5 @@ dist
 
 # Local embedded Postgres data
 .pgdata/
+.pgdata-qa/
 

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { db } from "../db/index.js";
 import { content, entitlement, registration, subscription } from "../db/schema.js";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse } from "../lib/session.js";
 
 type Variables = {
@@ -88,23 +88,100 @@ registrationRoutes.post("/", async (c) => {
     }
   }
 
-  const [created] = await db
-    .insert(registration)
-    .values({ userId: user.id, title, slug, kind, contentId: contentRow?.id })
-    .onConflictDoNothing()
-    .returning();
+  // Atomic capacity enforcement: use a transaction with SELECT FOR UPDATE on
+  // the content row to prevent race conditions where two concurrent requests
+  // both pass the capacity check and over-subscribe.
+  const capacityResult = await db.transaction(async (trx) => {
+    // Lock the content row to prevent concurrent capacity races.
+    const [lockedContent] = await trx
+      .select()
+      .from(content)
+      .where(eq(content.slug, slug))
+      .limit(1)
+      .for("update");
 
-  if (created) {
-    return c.json({ registration: created }, 201);
+    // If capacity is null, treat as unlimited.
+    const cap = lockedContent?.capacity ?? null;
+    if (cap === null) {
+      // Unlimited capacity - proceed to register.
+      // Now check if user is already registered (idempotency).
+      const existingReg = await trx
+        .select()
+        .from(registration)
+        .where(and(eq(registration.userId, user.id), eq(registration.slug, slug)))
+        .limit(1);
+
+      if (existingReg.length > 0) {
+        // User already registered - return existing without consuming another seat.
+        return { kind: "already_registered", registration: existingReg[0], joinUrl: lockedContent?.joinUrl ?? null };
+      }
+
+      // Proceed with registration.
+      const [created] = await trx
+        .insert(registration)
+        .values({ userId: user.id, title, slug, kind, contentId: lockedContent?.id })
+        .onConflictDoNothing()
+        .returning();
+
+      return { kind: "registered", registration: created, cap, joinUrl: lockedContent?.joinUrl ?? null };
+    }
+
+    // Capacity is set (non-null). Count current registrations for this content
+    // inside the transaction, under the row lock.
+    const [row] = await trx
+      .select({ count: sql<number>`count(*)` })
+      .from(registration)
+      .where(eq(registration.contentId, lockedContent?.id));
+
+    const currentCount = Number(row?.count ?? 0);
+
+    if (currentCount >= cap) {
+      // At capacity - return 49 without inserting.
+      return { kind: "full", cap };
+    }
+
+    // Check if user is already registered (idempotency within the lock).
+    const existingReg = await trx
+      .select()
+      .from(registration)
+      .where(and(eq(registration.userId, user.id), eq(registration.slug, slug)))
+      .limit(1);
+
+    if (existingReg.length > 0) {
+      // User already registered - return existing without consuming another seat.
+      return { kind: "already_registered", registration: existingReg[0], cap, joinUrl: lockedContent?.joinUrl ?? null };
+    }
+
+    // Proceed with registration.
+    const [created] = await trx
+      .insert(registration)
+      .values({ userId: user.id, title, slug, kind, contentId: lockedContent?.id })
+      .onConflictDoNothing()
+      .returning();
+
+    return { kind: "registered", registration: created, cap, joinUrl: lockedContent?.joinUrl ?? null };
+  });
+
+  if (capacityResult.kind === "full") {
+    return c.json(
+      { error: "capacity_full", message: "This webinar is at full capacity." },
+      409
+    );
   }
 
-  const [existing] = await db
-    .select()
-    .from(registration)
-    .where(and(eq(registration.userId, user.id), eq(registration.slug, slug)))
-    .limit(1);
+  if (capacityResult.kind === "already_registered" || capacityResult.kind === "registered") {
+    const reg = capacityResult.registration;
+    if (reg) {
+      // Return the join URL only to the newly registered or already-registered user;
+      // it is released per the content detail route policy (registrants only).
+      return c.json({ registration: reg, joinUrl: capacityResult.joinUrl ?? null }, 201);
+    }
+    // Fallback if registration is null somehow.
+    return c.json({ error: "registration_failed" }, 500);
+  }
 
-  return c.json({ registration: existing ?? null });
+  // Should not reach here, but safety net.
+  return c.json({ error: "unexpected_error" }, 500);
 });
 
 // DELETE /api/registrations/:slug -> remove a registration

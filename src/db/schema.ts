@@ -106,6 +106,13 @@ export const content = pgTable("content", {
   durationMinutes: integer("duration_minutes"),
   episodeNumber: integer("episode_number"),
   startsAt: timestamp("starts_at"),
+  // Published meeting link for a live webinar/class. Event-level on purpose:
+  // one link serves every registrant and can be rotated without rewriting
+  // every registration. The detail API only releases it to registrants.
+  joinUrl: text("join_url"),
+  // Null means unlimited. Capacity is enforced atomically in the registration
+  // route; the client only displays the server's snapshot.
+  capacity: integer("capacity"),
   isPremium: boolean("is_premium").notNull().default(false),
   publishedAt: timestamp("published_at").notNull().defaultNow(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
