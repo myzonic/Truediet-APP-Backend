@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { db } from "../db/index.js";
-import { registration } from "../db/schema.js";
+import { content, entitlement, registration, subscription } from "../db/schema.js";
 import { and, desc, eq } from "drizzle-orm";
 import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse } from "../lib/session.js";
 
@@ -53,9 +53,44 @@ registrationRoutes.post("/", async (c) => {
 
   const kind = body.kind === "class" ? "class" : "webinar";
 
+  // Screen 26: a premium webinar/class must be gated before registration, not
+  // just when its detail body is opened. Keep the existing registration API
+  // contract and reuse the same entitlement rule as the content detail route.
+  const [contentRow] = await db
+    .select()
+    .from(content)
+    .where(eq(content.slug, slug))
+    .limit(1);
+
+  if (contentRow?.isPremium) {
+    const [entitled] = await db
+      .select({ key: entitlement.key })
+      .from(entitlement)
+      .where(and(eq(entitlement.userId, user.id), eq(entitlement.key, "premium_content")))
+      .limit(1);
+
+    const [sub] = await db
+      .select({ status: subscription.status })
+      .from(subscription)
+      .where(eq(subscription.userId, user.id))
+      .limit(1);
+
+    const hasAccess =
+      Boolean(entitled) ||
+      sub?.status === "active" ||
+      sub?.status === "trialing";
+
+    if (!hasAccess) {
+      return c.json(
+        { error: "payment_required", message: "This content requires an active True Diet membership." },
+        403
+      );
+    }
+  }
+
   const [created] = await db
     .insert(registration)
-    .values({ userId: user.id, title, slug, kind })
+    .values({ userId: user.id, title, slug, kind, contentId: contentRow?.id })
     .onConflictDoNothing()
     .returning();
 
