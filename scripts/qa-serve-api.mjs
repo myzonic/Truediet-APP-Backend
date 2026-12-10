@@ -119,6 +119,18 @@ for (const [slug, capacity] of [
     [slug, `QA ${slug}`, capacity, `https://qa.example/join/${slug}`]
   );
 }
+
+// Screen 27 fixtures: a published recording URL on a seeded class and a
+// premium entitlement for one synthetic user, so the gated playback path can
+// be exercised without touching production data.
+await qa.query(
+  `UPDATE content SET media_url = 'https://qa.example/recorded/building-balanced-meals'
+   WHERE slug = 'webinar-building-balanced-meals'`
+);
+await qa.query(
+  `INSERT INTO entitlements (user_id, key) VALUES ('qa-user-05', 'premium_content')
+   ON CONFLICT (user_id, key) DO NOTHING`
+);
 await qa.end();
 
 console.log(`QA API ready for Playwright on http://127.0.0.1:${API_PORT}`);
