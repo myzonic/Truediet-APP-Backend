@@ -131,6 +131,22 @@ await qa.query(
   `INSERT INTO entitlements (user_id, key) VALUES ('qa-user-05', 'premium_content')
    ON CONFLICT (user_id, key) DO NOTHING`
 );
+
+// Screen 29 fixtures: one secure listen URL, one insecure URL and one missing
+// URL, so the client-side HTTPS validation and CTA visibility can be tested
+// against the canonical API record.
+await qa.query(
+  `UPDATE content SET listen_url = 'https://qa.example/podcast/episode-12'
+   WHERE slug = 'podcast-episode-12-why-nutrition-trends-feel-convincing'`
+);
+await qa.query(
+  `UPDATE content SET listen_url = 'http://qa.example/insecure/episode-11'
+   WHERE slug = 'podcast-episode-11-finding-a-flexible-meal-rhythm'`
+);
+await qa.query(
+  `UPDATE content SET listen_url = NULL
+   WHERE slug = 'podcast-episode-10-protein-plainly'`
+);
 await qa.end();
 
 console.log(`QA API ready for Playwright on http://127.0.0.1:${API_PORT}`);
