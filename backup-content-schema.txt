@@ -1,0 +1,17 @@
+=== content table columns ===
+  id: uuid, nullable=NO
+  slug: text, nullable=NO
+  type: text, nullable=NO
+  title: text, nullable=NO
+  subtitle: text, nullable=NO
+  category: text, nullable=YES
+  body: text, nullable=YES
+  media_url: text, nullable=YES
+  listen_url: text, nullable=YES
+  duration_minutes: integer, nullable=YES
+  episode_number: integer, nullable=YES
+  starts_at: timestamp without time zone, nullable=YES
+  is_premium: boolean, nullable=NO
+  published_at: timestamp without time zone, nullable=NO
+  created_at: timestamp without time zone, nullable=NO
+  updated_at: timestamp without time zone, nullable=NO
