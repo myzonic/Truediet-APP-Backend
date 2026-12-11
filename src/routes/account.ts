@@ -17,6 +17,7 @@ import {
   registration,
 } from "../db/schema.js";
 import { eq, inArray } from "drizzle-orm";
+import { verifyPassword } from "../lib/password.js";
 
 type Variables = {
   user: { id: string; name: string; email: string; image?: string | null };
@@ -160,14 +161,41 @@ accountRoutes.get("/export", async (c) => {
   });
 });
 
-// DELETE /api/account -> permanently delete account and all owned data (cascade)
+// DELETE /api/account { confirm, password? } -> permanently delete account and
+// all owned data (cascade). Requires the explicit confirmation string and, for
+// password accounts, fresh re-authentication with the current password.
 accountRoutes.delete("/", async (c) => {
   const authUser = c.get("user") as { id: string };
+  const body = await c.req.json().catch(() => ({}));
+
+  if (body?.confirm !== "DELETE") {
+    return c.json(
+      { error: "invalid_request", message: 'Send { confirm: "DELETE" } to delete the account' },
+      400
+    );
+  }
+
+  const [row] = await db.select().from(user).where(eq(user.id, authUser.id)).limit(1);
+  if (!row) {
+    return c.json({ error: "not_found", message: "Account not found" }, 404);
+  }
+
+  // Re-authentication: a password account must prove the password again.
+  if (row.password) {
+    const password = typeof body?.password === "string" ? body.password : "";
+    const valid = password && (await verifyPassword(password, row.password));
+    if (!valid) {
+      return c.json(
+        { error: "invalid_credentials", message: "Your current password is required to delete the account" },
+        400
+      );
+    }
+  }
 
   // Every app table references user.id with ON DELETE cascade,
   // so removing the user row removes the profile, saved items,
   // threads/messages, subscription, entitlements and preferences.
   await db.delete(user).where(eq(user.id, authUser.id));
 
-  return c.json({ deleted: true });
+  return c.json({ deleted: true }, 202);
 });

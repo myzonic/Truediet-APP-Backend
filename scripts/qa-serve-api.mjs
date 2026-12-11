@@ -163,6 +163,17 @@ await qa.query(
    ('qa-user-07','appointment','Appointment tomorrow','Your visit is tomorrow','{"screen":"AppointmentDetail"}',NULL, now() - interval '1 hour'),
    ('qa-user-07','content','New article','Fresh education is available',NULL, now() - interval '2 hours', now() - interval '2 days')`
 );
+
+// Screen 38 fixture: a password account so deletion re-authentication can be
+// verified against the real scrypt hash check. qa-user-13 and qa-user-14 are
+// reserved for the destructive Screen 38 tests.
+{
+  const { hashPassword } = await import('../src/lib/password.js');
+  await qa.query('UPDATE "user" SET password = $1 WHERE id = $2', [
+    await hashPassword('qa-password-14'),
+    'qa-user-14',
+  ]);
+}
 await qa.end();
 
 console.log(`QA API ready for Playwright on http://127.0.0.1:${API_PORT}`);
