@@ -15,6 +15,21 @@ export const trackRoutes = new Hono<{ Variables: Variables }>();
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
+ * Offline entries are replayed against the server later, so the client sends
+ * the original time. Only accept a sane window (roughly the last week, and not
+ * in the future); anything else falls back to the current time.
+ */
+function resolveLoggedAt(value: unknown): Date {
+  const now = new Date();
+  if (typeof value !== "string" || !value) return now;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return now;
+  const weekAgo = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+  if (parsed.getTime() < weekAgo || parsed.getTime() > now.getTime() + 5 * 60 * 1000) return now;
+  return parsed;
+}
+
+/**
  * Authentication is applied per route instead of with a blanket `use("*")`.
  *
  * This router is mounted at `/api`, so a wildcard middleware would also cover
@@ -73,6 +88,7 @@ trackRoutes.post("/meals", requireSession, async (c) => {
       description,
       notes: notes || null,
       source,
+      loggedAt: resolveLoggedAt(body?.loggedAt),
     })
     .returning();
 
@@ -355,6 +371,7 @@ trackRoutes.post("/water", requireSession, async (c) => {
       description: `${amountMl} ml water`,
       notes: typeof body?.notes === "string" ? body.notes.trim().slice(0, 500) : null,
       source: "manual",
+      loggedAt: resolveLoggedAt(body?.loggedAt),
     })
     .returning();
 

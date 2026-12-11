@@ -392,7 +392,7 @@ export const contentSeed: ContentSeed[] = [
     type: "resource",
     title: "Label Reading Framework",
     subtitle: "A calm, step-by-step guide",
-    category: "Resource",
+    category: "nutrition-reference",
     body: "# Label Reading Framework\n\nA calm, step-by-step guide.\n\n> True Diet provides education, not diagnosis or medical nutrition therapy.",
   },
   {
@@ -400,7 +400,7 @@ export const contentSeed: ContentSeed[] = [
     type: "resource",
     title: "Mindful Eating Guide",
     subtitle: "Notice hunger, fullness, and satisfaction",
-    category: "Resource",
+    category: "mindful-eating",
     body: "# Mindful Eating Guide\n\nNotice hunger, fullness, and satisfaction.\n\n> True Diet provides education, not diagnosis or medical nutrition therapy.",
   },
   {
@@ -408,8 +408,9 @@ export const contentSeed: ContentSeed[] = [
     type: "resource",
     title: "7-Day Anti-Inflammatory Reset",
     subtitle: "Educational, flexible foundations",
-    category: "Resource",
+    category: "meal-planning",
     body: "# 7-Day Anti-Inflammatory Reset\n\nEducational, flexible foundations.\n\n> True Diet provides education, not diagnosis or medical nutrition therapy.",
+    isPremium: true,
   },
   {
     slug: "webinar-nutrition-labels-without-fear",

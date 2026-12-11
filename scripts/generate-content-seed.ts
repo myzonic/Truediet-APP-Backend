@@ -126,8 +126,9 @@ for (const item of hubItems as any[]) {
     type: "resource",
     title: item.title,
     subtitle: item.subtitle,
-    category: "Resource",
+    category: item.category ?? "Resource",
     body: `# ${item.title}\n\n${item.subtitle}.${disclaimer}`,
+    isPremium: item.isPremium ?? false,
   });
 }
 
