@@ -15,6 +15,7 @@ import { preferenceRoutes } from "./routes/preferences.js";
 import { accountRoutes } from "./routes/account.js";
 import { trackRoutes } from "./routes/track.js";
 import { pushRoutes } from "./routes/push.js";
+import { notificationRoutes } from "./routes/notifications.js";
 import { startPushReceiptWorker } from "./lib/push.js";
 import { calRoutes } from "./routes/cal.js";
 import { calWebhookRoutes, calWebhookAltRoutes } from "./routes/cal-webhook.js";
@@ -173,6 +174,7 @@ app.route("/api/profile", profileRoutes);
 // 4. Mount Content Library, Saved Items and ResourceHub APIs
 app.route("/api/content", contentRoutes);
 app.route("/api/saved", savedRoutes);
+app.route("/api", notificationRoutes);
 app.route("/api/resource", resourceRoutes);
 
 // 5. Mount Messaging (Ask the Dietitian) and Plans/Subscriptions API

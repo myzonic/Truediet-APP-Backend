@@ -134,6 +134,13 @@
       "when": 1795600000000,
       "tag": "0018_webinar_details_and_capacity",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796200000000,
+      "tag": "0019_notifications",
+      "breakpoints": true
     }
   ]
 }

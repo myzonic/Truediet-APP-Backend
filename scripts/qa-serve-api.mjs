@@ -155,6 +155,14 @@ await qa.query(
    SELECT 'qa-user-06', id, 'active', now() + interval '30 days' FROM plans WHERE code = 'premium' LIMIT 1
    ON CONFLICT (user_id) DO UPDATE SET status = EXCLUDED.status, current_period_end = EXCLUDED.current_period_end`
 );
+
+// Screen 34 fixtures: an inbox with two unread and one read notification.
+await qa.query(
+  `INSERT INTO notifications (user_id, type, title, body, deeplink, read_at, created_at) VALUES
+   ('qa-user-07','webinar','Webinar reminder','Nutrition Labels starts soon','{"screen":"WebinarDetail","params":{"slug":"webinar-nutrition-labels-without-fear"}}',NULL, now()),
+   ('qa-user-07','appointment','Appointment tomorrow','Your visit is tomorrow','{"screen":"AppointmentDetail"}',NULL, now() - interval '1 hour'),
+   ('qa-user-07','content','New article','Fresh education is available',NULL, now() - interval '2 hours', now() - interval '2 days')`
+);
 await qa.end();
 
 console.log(`QA API ready for Playwright on http://127.0.0.1:${API_PORT}`);

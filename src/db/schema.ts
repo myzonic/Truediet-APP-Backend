@@ -618,3 +618,27 @@ export const resourceProgress = pgTable(
 );
 
 export type ResourceProgress = typeof resourceProgress.$inferSelect;
+
+// ==========================================
+// 12. Member notifications inbox
+// ==========================================
+
+// In-app inbox rows. `deeplink` is an in-app destination (route name or JSON
+// {"screen","params"}); the app only navigates to screens it recognises.
+export const notification = pgTable("notifications", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
+  type: text("type").notNull(), // 'message' | 'appointment' | 'webinar' | 'content'
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  deeplink: text("deeplink"),
+  readAt: timestamp("read_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("notifications_user_created_idx").on(t.userId, t.createdAt),
+  index("notifications_user_unread_idx").on(t.userId, t.readAt),
+]);
+
+export type Notification = typeof notification.$inferSelect;
