@@ -24,31 +24,52 @@ type Seed = {
 };
 
 const items: Seed[] = contentSeed as Seed[];
-// Plan catalogue. Prices stay null until the client supplies real provider
-// product IDs - the server never invents an amount.
+// Plan catalogue. Membership prices are the official USD list prices and are
+// authoritative here on the server - the app only displays what this table
+// returns. Payment provider product IDs stay null until a provider is wired.
 const plans: {
   code: string;
   name: string;
   interval: string;
+  priceCents: number | null;
   features: string[];
 }[] = [
   {
     code: "foundations",
     name: "Nutrition Foundations",
     interval: "",
+    priceCents: null,
     features: ["Education package", "Core learning hub", "Selected resources"],
   },
   {
     code: "one-to-one",
     name: "One-to-One Nutrition Support",
     interval: "",
+    priceCents: null,
     features: ["Personalized RD guidance", "Secure messaging", "Video consultations"],
   },
+  // True Diet Premium durations. Exact official prices:
+  // monthly $9, 6 months $45 (one payment), 12 months $80 (one payment).
   {
     code: "premium",
     name: "True Diet Premium",
     interval: "month",
-    features: ["Expanded content", "Live classes", "Saved libraries"],
+    priceCents: 900,
+    features: ["Everything in Free", "Expanded article and resource library", "Live and recorded classes", "Podcast episodes and notes", "Saved-content library"],
+  },
+  {
+    code: "premium-6-months",
+    name: "True Diet Premium",
+    interval: "6 months",
+    priceCents: 4500,
+    features: ["Everything in Free", "Expanded article and resource library", "Live and recorded classes", "Podcast episodes and notes", "Saved-content library"],
+  },
+  {
+    code: "premium-12-months",
+    name: "True Diet Premium",
+    interval: "12 months",
+    priceCents: 8000,
+    features: ["Everything in Free", "Expanded article and resource library", "Live and recorded classes", "Podcast episodes and notes", "Saved-content library"],
   },
 ];
 
@@ -118,6 +139,7 @@ export async function seedContent() {
         code: item.code,
         name: item.name,
         interval: item.interval,
+        priceCents: item.priceCents,
         currency: "USD",
         features: item.features,
         active: true,
@@ -127,6 +149,7 @@ export async function seedContent() {
         set: {
           name: item.name,
           interval: item.interval,
+          priceCents: item.priceCents,
           currency: "USD",
           features: item.features,
           active: true,

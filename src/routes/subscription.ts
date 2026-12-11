@@ -47,6 +47,32 @@ subscriptionRoutes.get("/plans", async (c) => {
   });
 });
 
+// GET /api/plans/:id -> one public plan. Prices are read from the plans table,
+// never computed by the client.
+subscriptionRoutes.get("/plans/:id", async (c) => {
+  const id = c.req.param("id");
+  const [row] = await db
+    .select()
+    .from(plan)
+    .where(and(eq(plan.id, id), eq(plan.active, true)))
+    .limit(1);
+  if (!row) {
+    return c.json({ error: "not_found", message: "Plan not found" }, 404);
+  }
+  return c.json({
+    plan: {
+      id: row.id,
+      code: row.code,
+      name: row.name,
+      interval: row.interval,
+      priceCents: row.priceCents,
+      currency: row.currency,
+      features: row.features ?? [],
+    },
+    paymentsConfigured: paymentsConfigured(),
+  });
+});
+
 // GET /api/subscription -> current user's access state
 subscriptionRoutes.get("/subscription", async (c) => {
   const user = await currentUser(c);
