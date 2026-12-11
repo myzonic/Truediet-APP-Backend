@@ -147,6 +147,14 @@ await qa.query(
   `UPDATE content SET listen_url = NULL
    WHERE slug = 'podcast-episode-10-protein-plainly'`
 );
+
+// Screen 32 fixtures: an active member with a renewal date and a plan, so the
+// active/canceling subscription states can be exercised against the real API.
+await qa.query(
+  `INSERT INTO subscriptions (user_id, plan_id, status, current_period_end)
+   SELECT 'qa-user-06', id, 'active', now() + interval '30 days' FROM plans WHERE code = 'premium' LIMIT 1
+   ON CONFLICT (user_id) DO UPDATE SET status = EXCLUDED.status, current_period_end = EXCLUDED.current_period_end`
+);
 await qa.end();
 
 console.log(`QA API ready for Playwright on http://127.0.0.1:${API_PORT}`);

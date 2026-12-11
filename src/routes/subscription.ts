@@ -139,6 +139,38 @@ subscriptionRoutes.post("/subscription/checkout", async (c) => {
   );
 });
 
+// POST /api/subscription/portal -> provider billing portal URL
+subscriptionRoutes.post("/subscription/portal", async (c) => {
+  const user = await currentUser(c);
+  if (!user) {
+    return c.json({ error: "unauthorized", message: "Authentication required" }, 401);
+  }
+  if ((user as any).__unverified) {
+    return unverifiedEmailResponse(c);
+  }
+
+  if (!paymentsConfigured()) {
+    return c.json(
+      {
+        error: "payments_not_configured",
+        message: "Payments are not enabled on this server. Configure a provider before opening the billing portal.",
+      },
+      503
+    );
+  }
+
+  // Provider integration (e.g. Stripe billing portal) goes here. It needs the
+  // provider customer id stored on the member's subscription row; no URL is
+  // ever fabricated.
+  return c.json(
+    {
+      error: "not_implemented",
+      message: "Billing portal creation is pending provider integration.",
+    },
+    501
+  );
+});
+
 // POST /api/subscription/webhook -> provider events (signature-verified)
 subscriptionRoutes.post("/subscription/webhook", async (c) => {
   if (!paymentsConfigured()) {
