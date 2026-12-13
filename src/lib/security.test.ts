@@ -89,6 +89,52 @@ test("securityHeaders adds the baseline headers", async () => {
   assert.equal(res.headers.get("referrer-policy"), "no-referrer");
 });
 
+test("HSTS is sent in production mode and absent otherwise", async () => {
+  const app = appWith(securityHeaders());
+  const previous = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = "production";
+    const prod = await app.request("/probe");
+    assert.equal(prod.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
+    process.env.NODE_ENV = "development";
+    const dev = await app.request("/probe");
+    assert.equal(dev.headers.get("strict-transport-security"), null);
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
+});
+
+test("chunked multipart uploads are restored intact", async () => {
+  const app = new Hono();
+  app.use("*", bodyLimit(1024));
+  app.post("/upload", async (c) => {
+    const form = await c.req.formData();
+    const file = form.get("file") as File;
+    return c.json({ text: await file.text(), type: file.type });
+  });
+  const boundary = "----qaBoundary";
+  const payload =
+    `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\nContent-Type: text/plain\r\n\r\nhello upload\r\n--${boundary}--\r\n`;
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(payload));
+      controller.close();
+    },
+  });
+  const req = new Request("http://localhost/upload", {
+    method: "POST",
+    headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+    body: stream,
+    duplex: "half",
+  } as any);
+  const res = await app.request(req);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.text, "hello upload");
+  assert.equal(body.type, "text/plain");
+});
+
 test("chunked bodies within the limit are restored for the handler", async () => {
   const app = appWith(bodyLimit(100));
   const res = await app.request(chunkedRequest("hello world"));
