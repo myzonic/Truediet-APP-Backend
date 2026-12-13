@@ -67,6 +67,8 @@ api = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
     PORT: String(API_PORT),
     DIETITIAN_API_KEY: QA_STAFF_KEY,
     TRUSTED_ORIGINS: 'http://127.0.0.1:8082,http://localhost:8082',
+    // Never send real email from QA tests.
+    EMAIL_TRANSPORT: 'json',
   },
   stdio: ['ignore', 'inherit', 'inherit'],
 });

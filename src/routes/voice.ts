@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse, isUnverifiedUser } from "../lib/session.js";
+import { bodyLimit } from "../lib/bodyLimit.js";
 
 export const voiceRoutes = new Hono();
 
@@ -144,7 +145,7 @@ export function parseTranscriptIntoFoodItems(text: string): {
  * Forwards the audio to Groq's `whisper-large-v3-turbo` speech-to-text endpoint
  * using the server-side `GROQ_API_KEY`. Never logs audio contents or API keys.
  */
-voiceRoutes.post("/transcribe", async (c) => {
+voiceRoutes.post("/transcribe", bodyLimit(21 * 1024 * 1024), async (c) => {
   const user = await getVerifiedAuthUserFromRequest(c);
   if (!user) {
     return c.json({ error: "unauthorized", message: "Please sign in to use Voice Food Log." }, 401);

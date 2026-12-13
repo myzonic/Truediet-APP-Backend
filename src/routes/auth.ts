@@ -7,8 +7,26 @@ import { user, session, profile, verification, account } from "../db/schema.js";
 import { sendAuthEmail, isEmailConfigured, describeTransport } from "../lib/email.js";
 import { passwordResetEmail, emailVerificationEmail } from "../lib/email-templates.js";
 import { getAuthUserFromRequest, getVerifiedAuthUserFromRequest, unverifiedEmailResponse, isUnverifiedUser } from "../lib/session.js";
+import { rateLimit, accountKey, peekJson } from "../lib/rateLimit.js";
+import { bodyLimit } from "../lib/bodyLimit.js";
 
 const auth = new Hono();
+
+// Auth endpoints are the most attacked surface. The strict body cap runs
+// first, then per-endpoint IP limits plus hashed-account limits where an email
+// is submitted (a 429 is identical whether or not the account exists).
+auth.use("*", bodyLimit(32 * 1024));
+const byEmail = async (c: any) => accountKey((await peekJson(c))?.email);
+auth.use("/register", rateLimit({ name: "auth:register", limit: 5, windowMs: 15 * 60_000 }));
+auth.use("/login", rateLimit({ name: "auth:login", limit: 10, windowMs: 15 * 60_000 }));
+auth.use("/login", rateLimit({ name: "auth:login:account", limit: 5, windowMs: 15 * 60_000, keyOnly: true, key: byEmail }));
+auth.use("/forgot-password", rateLimit({ name: "auth:forgot", limit: 5, windowMs: 15 * 60_000 }));
+auth.use("/forgot-password", rateLimit({ name: "auth:forgot:account", limit: 3, windowMs: 15 * 60_000, keyOnly: true, key: byEmail }));
+auth.use("/reset-password", rateLimit({ name: "auth:reset", limit: 5, windowMs: 15 * 60_000 }));
+auth.use("/verify-email", rateLimit({ name: "auth:verify", limit: 10, windowMs: 15 * 60_000 }));
+auth.use("/verify-email/confirm", rateLimit({ name: "auth:verify:confirm", limit: 10, windowMs: 15 * 60_000 }));
+auth.use("/change-password", rateLimit({ name: "auth:change-password", limit: 5, windowMs: 15 * 60_000 }));
+auth.use("/google/*", rateLimit({ name: "auth:google", limit: 20, windowMs: 15 * 60_000 }));
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour

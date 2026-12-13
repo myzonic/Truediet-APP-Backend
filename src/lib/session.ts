@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, gte } from "drizzle-orm";
 import { verifyJWT } from "./password.js";
 import { drizzleDB } from "../db/index.js";
 import { getUserById } from "../db/queries.js";
@@ -29,6 +29,15 @@ export async function getAuthUserFromRequest(c: any): Promise<any | null> {
   // 1. Signed JWT
   const payload = await verifyJWT(token);
   if (payload?.userId) {
+    // A signed JWT is only honoured while the account still has a live
+    // session: logout-all and account deletion must revoke access immediately
+    // instead of waiting for the JWT to expire.
+    const [live] = await drizzleDB
+      .select({ id: session.id })
+      .from(session)
+      .where(and(eq(session.userId, payload.userId), gte(session.expiresAt, new Date())))
+      .limit(1);
+    if (!live) return null;
     const userRecord = await getUserById(payload.userId);
     if (userRecord) return userRecord;
   }

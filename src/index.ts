@@ -16,6 +16,8 @@ import { accountRoutes } from "./routes/account.js";
 import { trackRoutes } from "./routes/track.js";
 import { pushRoutes } from "./routes/push.js";
 import { notificationRoutes } from "./routes/notifications.js";
+import { bodyLimit } from "./lib/bodyLimit.js";
+import { securityHeaders } from "./lib/securityHeaders.js";
 import { startPushReceiptWorker } from "./lib/push.js";
 import { calRoutes } from "./routes/cal.js";
 import { calWebhookRoutes, calWebhookAltRoutes } from "./routes/cal-webhook.js";
@@ -35,6 +37,18 @@ const app = new Hono();
 
 // Middleware: Structured Logging
 app.use("*", logger());
+
+// Baseline security headers (HSTS only in production).
+app.use("*", securityHeaders());
+
+// Request body caps. The global JSON limit protects every endpoint;
+// voice transcription accepts audio uploads and enforces its own, larger cap.
+const GLOBAL_JSON_LIMIT = Number(process.env.MAX_JSON_BODY_BYTES) || 1024 * 1024;
+const globalBodyLimit = bodyLimit(GLOBAL_JSON_LIMIT);
+app.use("*", async (c, next) => {
+  if (c.req.path === "/api/voice/transcribe") return next();
+  return globalBodyLimit(c, next);
+});
 
 // Global error handler. Unhandled failures (for example a database error)
 // return a consistent body instead of Hono's default HTML/500, and the

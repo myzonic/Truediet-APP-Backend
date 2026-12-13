@@ -1,0 +1,80 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Hono } from "hono";
+import { rateLimit, resetRateLimits, accountKey } from "./rateLimit.js";
+import { bodyLimit } from "./bodyLimit.js";
+import { securityHeaders } from "./securityHeaders.js";
+
+function appWith(middleware: any) {
+  const app = new Hono();
+  app.use("*", middleware);
+  app.get("/probe", (c) => c.json({ ok: true }));
+  app.post("/probe", (c) => c.json({ ok: true }));
+  return app;
+}
+
+test("rateLimit allows up to the limit, then returns 429 with Retry-After", async () => {
+  resetRateLimits();
+  const app = appWith(rateLimit({ name: "t1", limit: 3, windowMs: 60_000 }));
+  const headers = { "x-forwarded-for": "203.0.113.1" };
+  for (let i = 0; i < 3; i += 1) {
+    assert.equal((await app.request("/probe", { headers })).status, 200);
+  }
+  const blocked = await app.request("/probe", { headers });
+  assert.equal(blocked.status, 429);
+  assert.ok(Number(blocked.headers.get("retry-after")) >= 1);
+  assert.equal((await blocked.json()).error, "rate_limited");
+});
+
+test("rateLimit buckets are independent per IP", async () => {
+  resetRateLimits();
+  const app = appWith(rateLimit({ name: "t2", limit: 1, windowMs: 60_000 }));
+  assert.equal((await app.request("/probe", { headers: { "x-forwarded-for": "203.0.113.2" } })).status, 200);
+  assert.equal((await app.request("/probe", { headers: { "x-forwarded-for": "203.0.113.2" } })).status, 429);
+  assert.equal((await app.request("/probe", { headers: { "x-forwarded-for": "203.0.113.3" } })).status, 200);
+});
+
+test("accountKey is a stable hash, never the email itself", () => {
+  const key = accountKey("Member@Example.com");
+  assert.ok(key);
+  assert.equal(key, accountKey(" member@example.com "));
+  assert.ok(!key!.includes("@"));
+  assert.equal(accountKey(""), null);
+  assert.equal(accountKey(undefined), null);
+});
+
+test("account buckets limit even when the IP changes", async () => {
+  resetRateLimits();
+  const app = appWith(
+    rateLimit({ name: "t3", limit: 2, windowMs: 60_000, keyOnly: true, key: (c) => accountKey(c.req.header("x-account")) })
+  );
+  const req = (ip: string, account: string) =>
+    app.request("/probe", { headers: { "x-forwarded-for": ip, "x-account": account } });
+  assert.equal((await req("203.0.113.4", "a@example.com")).status, 200);
+  assert.equal((await req("203.0.113.4", "a@example.com")).status, 200);
+  // Same account, different IP: still limited by the account bucket.
+  assert.equal((await req("203.0.113.5", "a@example.com")).status, 429);
+  // Another account from a throttled IP is not affected by the account bucket.
+  assert.equal((await req("203.0.113.5", "b@example.com")).status, 200);
+});
+
+test("bodyLimit rejects oversized bodies with 413 before the handler", async () => {
+  const app = appWith(bodyLimit(10));
+  assert.equal((await app.request("/probe", { method: "POST", body: "small" })).status, 200);
+  // Real HTTP clients send Content-Length; in-process requests must set it.
+  const big = await app.request("/probe", {
+    method: "POST",
+    headers: { "content-length": "50" },
+    body: "x".repeat(50),
+  });
+  assert.equal(big.status, 413);
+  assert.equal((await big.json()).error, "payload_too_large");
+});
+
+test("securityHeaders adds the baseline headers", async () => {
+  const app = appWith(securityHeaders());
+  const res = await app.request("/probe");
+  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(res.headers.get("x-frame-options"), "DENY");
+  assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+});
