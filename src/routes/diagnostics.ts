@@ -3,7 +3,13 @@ import crypto from "node:crypto";
 import net from "node:net";
 import tls from "node:tls";
 import dns from "node:dns/promises";
+import fs from "node:fs";
+import path from "node:path";
+import url from "node:url";
 import nodemailer from "nodemailer";
+import { sql } from "drizzle-orm";
+import { db } from "../db/index.js";
+import { compareMigrations, type AppliedMigration, type ExpectedMigration } from "../lib/migrationStatus.js";
 import {
   isEmailConfigured,
   describeTransport,
@@ -109,6 +115,74 @@ async function starttlsProbe(host: string, port: number): Promise<{ ok: boolean;
     };
   }
 }
+
+diagnosticsRoutes.get("/migrations", async (c) => {
+  // Resolve the journal exactly like the migration runner does, so the
+  // expected list matches what this deployment would apply.
+  const moduleDir = path.dirname(url.fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(moduleDir, "../db/migrations"),
+    path.resolve(moduleDir, "../../src/db/migrations"),
+    path.resolve(process.cwd(), "src/db/migrations"),
+  ];
+  const journalPath =
+    candidates.map((dir) => path.join(dir, "meta", "_journal.json")).find((file) => fs.existsSync(file)) ?? null;
+
+  let expected: ExpectedMigration[] = [];
+  let journalError: string | null = null;
+  if (journalPath) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(journalPath, "utf8"));
+      expected = (Array.isArray(parsed?.entries) ? parsed.entries : []).map((e: any) => ({
+        idx: Number(e.idx),
+        tag: String(e.tag),
+        when: Number(e.when),
+      }));
+    } catch {
+      journalError = "journal_unreadable";
+    }
+  } else {
+    journalError = "journal_not_found";
+  }
+
+  // Read-only: migration metadata only, never application data or credentials.
+  let applied: AppliedMigration[] = [];
+  let appliedTableExists = true;
+  try {
+    const result = await db.execute(
+      sql`select hash, created_at from drizzle.__drizzle_migrations order by created_at`
+    );
+    applied = (result.rows as Array<{ hash: string; created_at: string | number }>).map((r) => ({
+      hash: String(r.hash),
+      createdAt: Number(r.created_at),
+    }));
+  } catch {
+    // A pristine database has no drizzle schema yet - that means "not migrated".
+    appliedTableExists = false;
+  }
+
+  let notificationsTable = false;
+  try {
+    const result = await db.execute(
+      sql`select exists(select 1 from information_schema.tables where table_schema = 'public' and table_name = 'notifications') as present`
+    );
+    notificationsTable = Boolean((result.rows[0] as any)?.present);
+  } catch {
+    notificationsTable = false;
+  }
+
+  const comparison = compareMigrations(applied, expected);
+  return c.json({
+    generatedAt: new Date().toISOString(),
+    journalPathFound: Boolean(journalPath),
+    journalError,
+    appliedTableExists,
+    notificationsTable,
+    ...comparison,
+    applied: applied.map((a) => ({ hash: a.hash, createdAt: new Date(a.createdAt).toISOString() })),
+    expected: expected.map((e) => ({ idx: e.idx, tag: e.tag, when: new Date(e.when).toISOString() })),
+  });
+});
 
 diagnosticsRoutes.get("/email", async (c) => {
   const host = process.env.SMTP_HOST || "";
