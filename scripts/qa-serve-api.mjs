@@ -169,11 +169,20 @@ await qa.query(
 // Screen 38 fixture: a password account so deletion re-authentication can be
 // verified against the real scrypt hash check. qa-user-13 and qa-user-14 are
 // reserved for the destructive Screen 38 tests.
+// qa-user-20/21 are reserved for the JWT session-revocation tests.
 {
   const { hashPassword } = await import('../src/lib/password.js');
   await qa.query('UPDATE "user" SET password = $1 WHERE id = $2', [
     await hashPassword('qa-password-14'),
     'qa-user-14',
+  ]);
+  await qa.query('UPDATE "user" SET password = $1 WHERE id = $2', [
+    await hashPassword('qa-password-20'),
+    'qa-user-20',
+  ]);
+  await qa.query('UPDATE "user" SET password = $1 WHERE id = $2', [
+    await hashPassword('qa-password-21'),
+    'qa-user-21',
   ]);
 }
 await qa.end();

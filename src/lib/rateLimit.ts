@@ -37,10 +37,17 @@ function sweep(now: number): void {
 }
 
 export function clientIp(c: Context): string {
-  // Behind Traefik the client address arrives in X-Forwarded-For. A direct
-  // caller could spoof it, which is exactly why account-keyed limits exist too.
-  const forwarded = (c.req.header("x-forwarded-for") || "").split(",")[0]?.trim();
-  if (forwarded) return forwarded;
+  // Traefik (the only proxy in front of the API) overwrites X-Real-IP with the
+  // peer address, so it is the trustworthy source. Otherwise use the LAST
+  // X-Forwarded-For hop - the one our proxy appended - never the first, which
+  // a client can forge.
+  const realIp = (c.req.header("x-real-ip") || "").trim();
+  if (realIp) return realIp;
+  const hops = (c.req.header("x-forwarded-for") || "")
+    .split(",")
+    .map((hop) => hop.trim())
+    .filter(Boolean);
+  if (hops.length) return hops[hops.length - 1];
   return c.req.header("remote-addr") || "unknown";
 }
 
@@ -69,11 +76,16 @@ export interface RateLimitOptions {
   key?: (c: Context) => string | null | Promise<string | null>;
   /** When true, only the extra key is limited (no IP bucket). */
   keyOnly?: boolean;
+  /**
+   * When true, a successful response (status < 400) releases the consumed
+   * budget, so legitimate sign-ins never count against the brute-force cap.
+   */
+  skipSuccessful?: boolean;
   message?: string;
 }
 
 export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
-  const { name, limit, windowMs, key, keyOnly, message } = options;
+  const { name, limit, windowMs, key, keyOnly, skipSuccessful, message } = options;
   return async (c, next) => {
     const now = Date.now();
     sweep(now);
@@ -112,5 +124,14 @@ export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
     }
 
     await next();
+
+    // A successful action (e.g. a valid sign-in) gives the budget back, so
+    // only genuinely failed attempts count toward the brute-force cap.
+    if (skipSuccessful && c.res.status < 400) {
+      for (const bucketKey of keys) {
+        const bucket = buckets.get(bucketKey);
+        if (bucket && bucket.resetAt > Date.now() && bucket.count > 0) bucket.count -= 1;
+      }
+    }
   };
 }

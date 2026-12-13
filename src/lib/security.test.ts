@@ -9,8 +9,18 @@ function appWith(middleware: any) {
   const app = new Hono();
   app.use("*", middleware);
   app.get("/probe", (c) => c.json({ ok: true }));
-  app.post("/probe", (c) => c.json({ ok: true }));
+  app.post("/probe", async (c) => c.json({ ok: true, length: (await c.req.text()).length }));
   return app;
+}
+
+function chunkedRequest(body: string): Request {
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(body));
+      controller.close();
+    },
+  });
+  return new Request("http://localhost/probe", { method: "POST", body: stream, duplex: "half" } as any);
 }
 
 test("rateLimit allows up to the limit, then returns 429 with Retry-After", async () => {
@@ -77,4 +87,59 @@ test("securityHeaders adds the baseline headers", async () => {
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
   assert.equal(res.headers.get("x-frame-options"), "DENY");
   assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+});
+
+test("chunked bodies within the limit are restored for the handler", async () => {
+  const app = appWith(bodyLimit(100));
+  const res = await app.request(chunkedRequest("hello world"));
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).length, 11);
+});
+
+test("chunked bodies over the limit are rejected with 413", async () => {
+  const app = appWith(bodyLimit(10));
+  const res = await app.request(chunkedRequest("x".repeat(100)));
+  assert.equal(res.status, 413);
+  assert.equal((await res.json()).error, "payload_too_large");
+});
+
+test("clientIp ignores forged leading X-Forwarded-For hops", async () => {
+  resetRateLimits();
+  const app = appWith(rateLimit({ name: "t4", limit: 1, windowMs: 60_000 }));
+  assert.equal(
+    (await app.request("/probe", { headers: { "x-forwarded-for": "1.2.3.4, 203.0.113.20" } })).status,
+    200
+  );
+  // Different forged prefix, same proxy-appended hop -> same bucket.
+  assert.equal(
+    (await app.request("/probe", { headers: { "x-forwarded-for": "5.6.7.8, 203.0.113.20" } })).status,
+    429
+  );
+});
+
+test("the proxy's X-Real-IP wins over forwarded headers", async () => {
+  resetRateLimits();
+  const app = appWith(rateLimit({ name: "t5", limit: 1, windowMs: 60_000 }));
+  assert.equal(
+    (await app.request("/probe", { headers: { "x-real-ip": "203.0.113.30", "x-forwarded-for": "1.2.3.4" } })).status,
+    200
+  );
+  assert.equal(
+    (await app.request("/probe", { headers: { "x-real-ip": "203.0.113.30", "x-forwarded-for": "9.9.9.9" } })).status,
+    429
+  );
+});
+
+test("successful responses release the rate-limit budget", async () => {
+  resetRateLimits();
+  const app = new Hono();
+  app.use("*", rateLimit({ name: "t6", limit: 1, windowMs: 60_000, skipSuccessful: true }));
+  app.get("/ok", (c) => c.json({ ok: true }));
+  app.get("/fail", (c) => c.json({ error: "no" }, 401));
+  const headers = { "x-forwarded-for": "203.0.113.40" };
+  assert.equal((await app.request("/ok", { headers })).status, 200);
+  // The success did not consume the budget.
+  assert.equal((await app.request("/ok", { headers })).status, 200);
+  assert.equal((await app.request("/fail", { headers })).status, 401);
+  assert.equal((await app.request("/fail", { headers })).status, 429);
 });
