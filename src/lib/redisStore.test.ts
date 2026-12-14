@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
-import { rateLimit, resetRateLimitStore } from "./rateLimit.js";
+import { rateLimit, resetRateLimitStore, createRedisStore } from "./rateLimit.js";
 import { initRateLimitStore, type RedisClientLike } from "./redisStore.js";
 
 function appWith(middleware: any) {
@@ -114,4 +114,78 @@ test("close() quits the Redis connection", async () => {
   await init.close();
   assert.equal(quitCalls(), 1);
   resetRateLimitStore();
+});
+
+test("reusing a key carries earlier consumption into the next burst (root cause of the live failure)", async () => {
+  const { client } = fakeClient();
+  const store = createRedisStore(client);
+  // An earlier check consumed one unit of the same key at limit 2.
+  await store.consume("shared-key", 2, 60_000);
+  // A 5-request burst at limit 3 on the SAME key only gets 2 remaining slots.
+  const burst = await Promise.all(Array.from({ length: 5 }, () => store.consume("shared-key", 3, 60_000)));
+  assert.equal(burst.filter((r) => r.allowed).length, 2);
+});
+
+test("a fresh key allows exactly the limit under concurrency", async () => {
+  const { client } = fakeClient();
+  const store = createRedisStore(client);
+  const burst = await Promise.all(Array.from({ length: 5 }, () => store.consume("fresh-key", 3, 60_000)));
+  assert.equal(burst.filter((r) => r.allowed).length, 3);
+});
+
+test("a repeated burst in the same window stays denied", async () => {
+  const { client } = fakeClient();
+  const store = createRedisStore(client);
+  const first = await Promise.all(Array.from({ length: 3 }, () => store.consume("burst-key", 2, 60_000)));
+  assert.equal(first.filter((r) => r.allowed).length, 2);
+  const second = await Promise.all(Array.from({ length: 3 }, () => store.consume("burst-key", 2, 60_000)));
+  assert.equal(second.filter((r) => r.allowed).length, 0);
+});
+
+test("the TTL is initialised exactly once on the first hit", async () => {
+  const expireCalls: string[] = [];
+  const counters = new Map<string, number>();
+  const client = {
+    async incr(key: string) {
+      const value = (counters.get(key) ?? 0) + 1;
+      counters.set(key, value);
+      return value;
+    },
+    async pexpire(key: string, ms: number) {
+      expireCalls.push(`${key}:${ms}`);
+      return 1;
+    },
+    async pttl() {
+      return 1000;
+    },
+  };
+  const store = createRedisStore(client);
+  await Promise.all(Array.from({ length: 4 }, () => store.consume("ttl-key", 10, 5000)));
+  assert.deepEqual(expireCalls, ["ttl-key:5000"]);
+});
+
+test("the Lua path is used when the client supports EVAL", async () => {
+  let evalCalls = 0;
+  const counters = new Map<string, number>();
+  const client = {
+    async incr() {
+      throw new Error("must not be used when eval exists");
+    },
+    async pexpire() {
+      return 1;
+    },
+    async pttl() {
+      return 500;
+    },
+    async eval(_script: string, _numKeys: number, key: any, windowMs: any, limit: any) {
+      evalCalls += 1;
+      const current = (counters.get(String(key)) ?? 0) + 1;
+      counters.set(String(key), current);
+      return [current <= Number(limit) ? 1 : 0, Number(windowMs)];
+    },
+  };
+  const store = createRedisStore(client);
+  assert.equal((await store.consume("lua-key", 1, 1000)).allowed, true);
+  assert.equal((await store.consume("lua-key", 1, 1000)).allowed, false);
+  assert.equal(evalCalls, 2);
 });

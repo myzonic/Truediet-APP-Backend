@@ -82,7 +82,29 @@ export interface RedisLikeClient {
   pexpire(key: string, ms: number): Promise<unknown>;
   pttl(key: string): Promise<number>;
   decr?(key: string): Promise<number>;
+  /**
+   * Optional EVAL. When present (ioredis in production), the limit check,
+   * increment and TTL initialisation run as one atomic server-side script.
+   */
+  eval?(script: string, numKeys: number, ...args: Array<string | number>): Promise<unknown>;
 }
+
+/**
+ * Atomic consume: INCR, initialise the TTL on first hit, and decide in one
+ * indivisible Lua execution (Redis runs scripts atomically). Returns
+ * { allowed, ttl }.
+ */
+export const CONSUME_SCRIPT = `
+local current = redis.call('INCR', KEYS[1])
+if current == 1 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+local ttl = redis.call('PTTL', KEYS[1])
+if current > tonumber(ARGV[2]) then
+  return {0, ttl}
+end
+return {1, ttl}
+`;
 
 /**
  * Shared-store limiter for multi-instance deployments.
@@ -94,6 +116,19 @@ export interface RedisLikeClient {
 export function createRedisStore(client: RedisLikeClient): RateLimitStore {
   return {
     async consume(key, limit, windowMs) {
+      if (client.eval) {
+        // One atomic round-trip: no window where a key exists without a TTL.
+        const [allowed, ttl] = (await client.eval(CONSUME_SCRIPT, 1, key, windowMs, limit)) as [
+          number,
+          number,
+        ];
+        return {
+          allowed: allowed === 1,
+          retryAfter:
+            allowed === 1 ? 0 : Math.max(1, Math.ceil((ttl > 0 ? ttl : windowMs) / 1000)),
+        };
+      }
+      // Fallback for minimal clients (tests): INCR is still atomic.
       const count = await client.incr(key);
       if (count === 1) await client.pexpire(key, windowMs);
       if (count > limit) {

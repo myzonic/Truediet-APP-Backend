@@ -20,7 +20,13 @@ if (!url) {
 }
 
 const namespace = `qa:ratelimit:verify:${crypto.randomUUID()}`;
-const counterKey = `${namespace}:counter`;
+// One fresh key per check: a shared key would carry earlier consumption into
+// the next burst (the cause of the first live run's allowed=2 result).
+const keys = {
+  incr: `${namespace}:incr`,
+  concurrency: `${namespace}:concurrency`,
+  release: `${namespace}:release`,
+};
 const results = [];
 const check = (name, ok, detail = "") => {
   results.push({ name, ok });
@@ -41,27 +47,31 @@ try {
   const store = createRedisStore(client);
 
   // INCR
-  const first = await store.consume(counterKey, 2, 1500);
-  check("INCR increments correctly", first.allowed && (await client.get(counterKey)) === "1");
+  const first = await store.consume(keys.incr, 2, 1500);
+  check("INCR increments correctly", first.allowed && (await client.get(keys.incr)) === "1");
 
   // PEXPIRE / PTTL
-  const ttl = await client.pttl(counterKey);
+  const ttl = await client.pttl(keys.incr);
   check("PEXPIRE applies a TTL and PTTL reports it", ttl > 0 && ttl <= 1500, `ttl=${ttl}ms`);
 
-  // Concurrent increments are atomic
+  // Concurrent increments are atomic (fresh key: exactly the limit allowed)
   const concurrent = await Promise.all(
-    Array.from({ length: 5 }, () => store.consume(counterKey, 3, 1500))
+    Array.from({ length: 5 }, () => store.consume(keys.concurrency, 3, 1500))
   );
   check(
-    "Concurrent INCR is atomic (exactly 3 of 5 allowed at limit 3)",
+    "Concurrent consume is atomic (exactly 3 of 5 allowed at limit 3)",
     concurrent.filter((r) => r.allowed).length === 3,
     `allowed=${concurrent.filter((r) => r.allowed).length}`
   );
+  // A second burst inside the same window is denied entirely.
+  const burst = await Promise.all(Array.from({ length: 3 }, () => store.consume(keys.concurrency, 3, 1500)));
+  check("A second burst in the same window is denied", burst.every((r) => !r.allowed));
 
   // DECR release
-  const before = Number(await client.get(counterKey));
-  await store.release(counterKey);
-  const after = Number(await client.get(counterKey));
+  await store.consume(keys.release, 5, 1500);
+  const before = Number(await client.get(keys.release));
+  await store.release(keys.release);
+  const after = Number(await client.get(keys.release));
   check("DECR release behavior", after === before - 1, `${before} -> ${after}`);
 
   const failed = results.filter((r) => !r.ok).length;
@@ -71,7 +81,7 @@ try {
   console.error("Redis verification could not run:", error?.message || "unknown error");
   process.exitCode = 1;
 } finally {
-  // Remove only this run's key(s), then close.
-  await client.del(counterKey).catch(() => undefined);
+  // Remove only this run's keys, then close.
+  await client.del(...Object.values(keys)).catch(() => undefined);
   await client.quit().catch(() => client.disconnect());
 }
