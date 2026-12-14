@@ -18,6 +18,7 @@ import { pushRoutes } from "./routes/push.js";
 import { notificationRoutes } from "./routes/notifications.js";
 import { bodyLimit } from "./lib/bodyLimit.js";
 import { securityHeaders } from "./lib/securityHeaders.js";
+import { initRateLimitStore } from "./lib/redisStore.js";
 import { startPushReceiptWorker } from "./lib/push.js";
 import { calRoutes } from "./routes/cal.js";
 import { calWebhookRoutes, calWebhookAltRoutes } from "./routes/cal-webhook.js";
@@ -258,6 +259,17 @@ async function startServer() {
     console.error("Refusing to start: the database schema is not in a known-good state.");
     process.exit(1);
   }
+
+  // Rate limiting: shared Redis store when REDIS_URL is configured (the
+  // Dokploy Redis service), otherwise the documented in-memory interim.
+  // Installed before the API starts accepting requests.
+  const rateLimitInit = await initRateLimitStore();
+  const shutdown = async () => {
+    await rateLimitInit.close().catch(() => undefined);
+    process.exit(0);
+  };
+  process.once("SIGTERM", shutdown);
+  process.once("SIGINT", shutdown);
 
   // Server start
   const port = Number(process.env.PORT) || 3000;
