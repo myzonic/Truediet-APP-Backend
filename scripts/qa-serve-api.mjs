@@ -59,40 +59,23 @@ await admin.query(`CREATE DATABASE ${QA_DB}`);
 await admin.end();
 console.log(`Recreated disposable database "${QA_DB}"`);
 
-api = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
-  cwd: serverRoot,
-  env: {
-    ...process.env,
-    DATABASE_URL: QA_URL,
-    PORT: String(API_PORT),
-    DIETITIAN_API_KEY: QA_STAFF_KEY,
-    TRUSTED_ORIGINS: 'http://127.0.0.1:8082,http://localhost:8082',
-    // Never send real email from QA tests.
-    EMAIL_TRANSPORT: 'json',
-  },
-  stdio: ['ignore', 'inherit', 'inherit'],
-});
-api.on('exit', (code) => {
-  if (code !== 0 && code !== null) void shutdown();
-});
-
-let healthy = false;
-for (let attempt = 0; attempt < 180; attempt += 1) {
-  if (api.exitCode !== null) break;
+// Prepare the database BEFORE the API starts: apply migrations and the
+// content/plan seed in this process, so Playwright's /health readiness check
+// can never race against fixture seeding.
+process.env.DATABASE_URL = QA_URL;
+{
+  const { drizzle } = await import('drizzle-orm/node-postgres');
+  const { migrate } = await import('drizzle-orm/node-postgres/migrator');
+  const migratePool = new pg.Pool({ connectionString: QA_URL, max: 1 });
   try {
-    const res = await fetch(`http://127.0.0.1:${API_PORT}/health`);
-    if (res.ok) {
-      healthy = true;
-      break;
-    }
-  } catch {
-    // not up yet
+    await migrate(drizzle(migratePool), { migrationsFolder: join(serverRoot, 'src/db/migrations') });
+  } finally {
+    await migratePool.end();
   }
-  await new Promise((resolve) => setTimeout(resolve, 1000));
-}
-if (!healthy) {
-  console.error('API server did not become healthy on the QA database');
-  await shutdown();
+  const { seedContent } = await import('../src/db/seed.js');
+  await seedContent();
+  const { pool } = await import('../src/db/index.js');
+  await pool.end();
 }
 
 const qa = new pg.Pool({ connectionString: QA_URL });
@@ -186,6 +169,43 @@ await qa.query(
   ]);
 }
 await qa.end();
+
+// Fixtures are in place: now start the API and wait until it is ready.
+api = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
+  cwd: serverRoot,
+  env: {
+    ...process.env,
+    DATABASE_URL: QA_URL,
+    PORT: String(API_PORT),
+    DIETITIAN_API_KEY: QA_STAFF_KEY,
+    TRUSTED_ORIGINS: 'http://127.0.0.1:8082,http://localhost:8082',
+    // Never send real email from QA tests.
+    EMAIL_TRANSPORT: 'json',
+  },
+  stdio: ['ignore', 'inherit', 'inherit'],
+});
+api.on('exit', (code) => {
+  if (code !== 0 && code !== null) void shutdown();
+});
+
+let healthy = false;
+for (let attempt = 0; attempt < 180; attempt += 1) {
+  if (api.exitCode !== null) break;
+  try {
+    const res = await fetch(`http://127.0.0.1:${API_PORT}/health`);
+    if (res.ok) {
+      healthy = true;
+      break;
+    }
+  } catch {
+    // not up yet
+  }
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+}
+if (!healthy) {
+  console.error('API server did not become healthy on the QA database');
+  await shutdown();
+}
 
 console.log(`QA API ready for Playwright on http://127.0.0.1:${API_PORT}`);
 // Keep the stack alive until Playwright stops this process.

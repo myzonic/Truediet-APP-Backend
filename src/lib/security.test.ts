@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
-import { rateLimit, resetRateLimits, accountKey } from "./rateLimit.js";
+import { rateLimit, resetRateLimits, accountKey, createRedisStore, setRateLimitStore, resetRateLimitStore } from "./rateLimit.js";
 import { bodyLimit } from "./bodyLimit.js";
 import { securityHeaders } from "./securityHeaders.js";
 
@@ -188,4 +188,74 @@ test("successful responses release the rate-limit budget", async () => {
   assert.equal((await app.request("/ok", { headers })).status, 200);
   assert.equal((await app.request("/fail", { headers })).status, 401);
   assert.equal((await app.request("/fail", { headers })).status, 429);
+});
+
+test("the window expires and allows traffic again", async () => {
+  resetRateLimits();
+  const app = appWith(rateLimit({ name: "exp", limit: 1, windowMs: 50 }));
+  const headers = { "x-forwarded-for": "203.0.113.61" };
+  assert.equal((await app.request("/probe", { headers })).status, 200);
+  assert.equal((await app.request("/probe", { headers })).status, 429);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal((await app.request("/probe", { headers })).status, 200);
+});
+
+test("concurrent requests cannot exceed the limit", async () => {
+  resetRateLimits();
+  const app = appWith(rateLimit({ name: "conc", limit: 3, windowMs: 60_000 }));
+  const headers = { "x-forwarded-for": "203.0.113.62" };
+  const responses = await Promise.all(Array.from({ length: 5 }, () => app.request("/probe", { headers })));
+  const codes = responses.map((r) => r.status);
+  assert.equal(codes.filter((code) => code === 200).length, 3);
+  assert.equal(codes.filter((code) => code === 429).length, 2);
+});
+
+test("a shared store carries limits across app instances", async () => {
+  resetRateLimits();
+  const counters = new Map<string, number>();
+  const fakeRedis = {
+    async incr(key: string) {
+      const value = (counters.get(key) ?? 0) + 1;
+      counters.set(key, value);
+      return value;
+    },
+    async pexpire() {
+      return 1;
+    },
+    async pttl() {
+      return 30_000;
+    },
+    async decr(key: string) {
+      const value = Math.max(0, (counters.get(key) ?? 0) - 1);
+      counters.set(key, value);
+      return value;
+    },
+  };
+  setRateLimitStore(createRedisStore(fakeRedis));
+  try {
+    const appA = appWith(rateLimit({ name: "shared", limit: 1, windowMs: 60_000 }));
+    const appB = appWith(rateLimit({ name: "shared", limit: 1, windowMs: 60_000 }));
+    const headers = { "x-forwarded-for": "203.0.113.63" };
+    assert.equal((await appA.request("/probe", { headers })).status, 200);
+    // The second "instance" sees the first instance's consumption.
+    assert.equal((await appB.request("/probe", { headers })).status, 429);
+  } finally {
+    resetRateLimitStore();
+  }
+});
+
+test("an unavailable store fails closed with 503, never bypassing the limit", async () => {
+  setRateLimitStore({
+    async consume() {
+      throw new Error("store down");
+    },
+  });
+  try {
+    const app = appWith(rateLimit({ name: "down", limit: 5, windowMs: 60_000 }));
+    const res = await app.request("/probe");
+    assert.equal(res.status, 503);
+    assert.equal((await res.json()).error, "rate_limit_unavailable");
+  } finally {
+    resetRateLimitStore();
+  }
 });

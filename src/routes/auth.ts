@@ -814,24 +814,25 @@ auth.get("/google/callback", async (c) => {
   const state = (c.req.query("state") || "").trim();
   const oauthError = (c.req.query("error") || "").trim();
 
-  // Look up the stored state & app redirect URI
-  let appRedirect = "truediet://auth-callback";
-  if (state) {
-    const stateRows = await drizzleDB
-      .select()
-      .from(verification)
-      .where(eq(verification.identifier, `google_oauth:${state}`))
-      .limit(1);
-    const stateRow = stateRows[0];
-    if (stateRow) {
-      appRedirect = stateRow.value || appRedirect;
-      await drizzleDB.delete(verification).where(eq(verification.id, stateRow.id));
-      if (new Date(stateRow.expiresAt as any).getTime() < Date.now()) {
-        return c.redirect(`${appRedirect}?error=${encodeURIComponent("Google sign-in session expired. Please try again.")}`, 302);
-      }
-    } else {
-      return c.redirect(`${appRedirect}?error=${encodeURIComponent("Invalid OAuth state. Please try again.")}`, 302);
-    }
+  // State is mandatory and single-use. It is consumed atomically with
+  // DELETE ... RETURNING, so two concurrent callbacks can never both proceed.
+  const defaultRedirect = "truediet://auth-callback";
+  if (!state) {
+    return c.redirect(`${defaultRedirect}?error=${encodeURIComponent("Invalid OAuth state. Please try again.")}`, 302);
+  }
+  const consumedStates = await drizzleDB
+    .delete(verification)
+    .where(eq(verification.identifier, `google_oauth:${state}`))
+    .returning();
+  const stateRow = consumedStates[0];
+  if (!stateRow) {
+    return c.redirect(`${defaultRedirect}?error=${encodeURIComponent("Invalid OAuth state. Please try again.")}`, 302);
+  }
+  // The redirect target is the allow-listed value stored when the flow
+  // started - never a value from the callback URL.
+  const appRedirect = stateRow.value || defaultRedirect;
+  if (new Date(stateRow.expiresAt as any).getTime() < Date.now()) {
+    return c.redirect(`${appRedirect}?error=${encodeURIComponent("Google sign-in session expired. Please try again.")}`, 302);
   }
 
   if (oauthError || !code) {
