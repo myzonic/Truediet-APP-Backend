@@ -3,6 +3,7 @@ import { content, plan, savedItem } from "./schema.js";
 import { eq } from "drizzle-orm";
 import { contentSeed } from "./content-seed.generated.js";
 import { announceNewContent, AnnounceableContent } from "../lib/push.js";
+import { PREMIUM_FEATURES, PREMIUM_PACKAGES } from "../lib/subscriptionPackages.js";
 
 // The content library is generated from the app's own content modules by
 // scripts/generate-content-seed.ts, so the database always holds
@@ -50,27 +51,15 @@ const plans: {
   },
   // True Diet Premium durations. Exact official prices:
   // monthly $9, 6 months $45 (one payment), 12 months $80 (one payment).
-  {
-    code: "premium",
-    name: "True Diet Premium",
-    interval: "month",
-    priceCents: 900,
-    features: ["Everything in Free", "Expanded article and resource library", "Live and recorded classes", "Podcast episodes and notes", "Saved-content library"],
-  },
-  {
-    code: "premium-6-months",
-    name: "True Diet Premium",
-    interval: "6 months",
-    priceCents: 4500,
-    features: ["Everything in Free", "Expanded article and resource library", "Live and recorded classes", "Podcast episodes and notes", "Saved-content library"],
-  },
-  {
-    code: "premium-12-months",
-    name: "True Diet Premium",
-    interval: "12 months",
-    priceCents: 8000,
-    features: ["Everything in Free", "Expanded article and resource library", "Live and recorded classes", "Podcast episodes and notes", "Saved-content library"],
-  },
+  // Each row is generated from the single server-authoritative catalogue so a
+  // package cannot inherit another package's price, duration or label.
+  ...PREMIUM_PACKAGES.map((item) => ({
+    code: item.packageId,
+    name: `True Diet Premium — ${item.label}`,
+    interval: item.interval,
+    priceCents: item.priceCents,
+    features: [...PREMIUM_FEATURES],
+  })),
 ];
 
 export async function seedContent() {

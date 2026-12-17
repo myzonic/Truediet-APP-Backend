@@ -1,8 +1,11 @@
 import { Hono } from "hono";
 import { db } from "../db/index.js";
 import { entitlement, plan, subscription } from "../db/schema.js";
-import { and, eq } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse } from "../lib/session.js";
+import {
+  toPublicPlan,
+} from "../lib/subscriptionPackages.js";
 
 type Variables = {
   user: { id: string; name: string; email: string; image?: string | null };
@@ -30,47 +33,48 @@ async function entitlementsFor(userId: string): Promise<string[]> {
   return rows.map((r) => r.key);
 }
 
-// GET /api/plans -> public catalogue (empty until the client configures products)
-subscriptionRoutes.get("/plans", async (c) => {
-  const rows = await db.select().from(plan).where(eq(plan.active, true));
-  return c.json({
-    plans: rows.map((p) => ({
-      id: p.id,
-      code: p.code,
-      name: p.name,
-      interval: p.interval,
-      priceCents: p.priceCents,
-      currency: p.currency,
-      features: p.features ?? [],
-    })),
-    paymentsConfigured: paymentsConfigured(),
-  });
-});
+type PlanRow = typeof plan.$inferSelect;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-// GET /api/plans/:id -> one public plan. Prices are read from the plans table,
-// never computed by the client.
-subscriptionRoutes.get("/plans/:id", async (c) => {
-  const id = c.req.param("id");
+const publicPlan = toPublicPlan;
+
+async function findActivePlanByIdentifier(identifier: string): Promise<PlanRow | undefined> {
+  const match = UUID_PATTERN.test(identifier)
+    ? or(eq(plan.id, identifier), eq(plan.code, identifier))
+    : eq(plan.code, identifier);
   const [row] = await db
     .select()
     .from(plan)
-    .where(and(eq(plan.id, id), eq(plan.active, true)))
+    .where(and(eq(plan.active, true), match))
     .limit(1);
+  return row;
+}
+
+// GET /api/plans -> public catalogue (server-authoritative package terms)
+subscriptionRoutes.get("/plans", async (c) => {
+  const rows = await db.select().from(plan).where(eq(plan.active, true));
+  // A row that drifted from the approved package terms is never served.
+  const plans = rows.map(publicPlan).filter((row) => row !== null);
+  return c.json({ plans, paymentsConfigured: paymentsConfigured() });
+});
+
+// GET /api/plans/:id -> one public plan. `:id` accepts the stable package ID
+// (plan code) or the database UUID. Prices are read from the plans table,
+// never computed by the client.
+subscriptionRoutes.get("/plans/:id", async (c) => {
+  const identifier = c.req.param("id");
+  const row = await findActivePlanByIdentifier(identifier);
   if (!row) {
     return c.json({ error: "not_found", message: "Plan not found" }, 404);
   }
-  return c.json({
-    plan: {
-      id: row.id,
-      code: row.code,
-      name: row.name,
-      interval: row.interval,
-      priceCents: row.priceCents,
-      currency: row.currency,
-      features: row.features ?? [],
-    },
-    paymentsConfigured: paymentsConfigured(),
-  });
+  const publicRow = publicPlan(row);
+  if (!publicRow) {
+    return c.json(
+      { error: "plan_misconfigured", message: "Plan configuration is not approved" },
+      409
+    );
+  }
+  return c.json({ plan: publicRow, paymentsConfigured: paymentsConfigured() });
 });
 
 // GET /api/subscription -> current user's access state
@@ -86,14 +90,32 @@ subscriptionRoutes.get("/subscription", async (c) => {
   const [sub] = await db.select().from(subscription).where(eq(subscription.userId, user.id)).limit(1);
   const keys = await entitlementsFor(user.id);
 
+  // Expiry is derived from the stored period end; nothing is written here.
+  const periodEndMs = sub?.currentPeriodEnd ? new Date(sub.currentPeriodEnd).getTime() : null;
+  const isExpired = periodEndMs !== null && periodEndMs <= Date.now();
+  const storedStatus = sub?.status || "free";
+  const effectiveStatus =
+    isExpired && (storedStatus === "active" || storedStatus === "trialing")
+      ? "expired"
+      : storedStatus;
+
+  let currentPlan = null;
+  if (sub?.planId) {
+    const [planRow] = await db.select().from(plan).where(eq(plan.id, sub.planId)).limit(1);
+    currentPlan = planRow ? publicPlan(planRow) : null;
+  }
+
   return c.json({
-    subscription: sub ?? { status: "free", cancelAtPeriodEnd: false },
+    subscription: sub
+      ? { ...sub, status: effectiveStatus, storedStatus, isExpired }
+      : { status: "free", cancelAtPeriodEnd: false, isExpired: false },
+    plan: currentPlan,
     entitlements: keys,
     paymentsConfigured: paymentsConfigured(),
   });
 });
 
-// POST /api/subscription/checkout { planId } -> provider checkout URL
+// POST /api/subscription/checkout { packageId | planId } -> provider checkout URL
 subscriptionRoutes.post("/subscription/checkout", async (c) => {
   const user = await currentUser(c);
   if (!user) {
@@ -104,18 +126,33 @@ subscriptionRoutes.post("/subscription/checkout", async (c) => {
   }
 
   const payload = await c.req.json().catch(() => ({}));
-  const planId = typeof payload?.planId === "string" ? payload.planId : "";
-  if (!planId) {
-    return c.json({ error: "invalid_request", message: "planId is required" }, 400);
+  const packageId = typeof payload?.packageId === "string" ? payload.packageId.trim() : "";
+  const planId = typeof payload?.planId === "string" ? payload.planId.trim() : "";
+  if (!packageId && !planId) {
+    return c.json({ error: "invalid_request", message: "packageId or planId is required" }, 400);
+  }
+  // Two identities in one request must agree; a mismatch is never resolved by
+  // silently preferring one of them.
+  if (packageId && planId && packageId !== planId) {
+    const rowForPlan = await findActivePlanByIdentifier(planId);
+    if (!rowForPlan || rowForPlan.code !== packageId) {
+      return c.json(
+        { error: "invalid_request", message: "packageId and planId do not match" },
+        400
+      );
+    }
   }
 
-  const [selected] = await db
-    .select()
-    .from(plan)
-    .where(and(eq(plan.id, planId), eq(plan.active, true)))
-    .limit(1);
+  const selected = await findActivePlanByIdentifier(packageId || planId);
   if (!selected) {
     return c.json({ error: "not_found", message: "Plan not found" }, 404);
+  }
+  const publicRow = publicPlan(selected);
+  if (!publicRow) {
+    return c.json(
+      { error: "plan_misconfigured", message: "Plan configuration is not approved" },
+      409
+    );
   }
 
   if (!paymentsConfigured()) {
@@ -123,17 +160,24 @@ subscriptionRoutes.post("/subscription/checkout", async (c) => {
       {
         error: "payments_not_configured",
         message: "Payments are not enabled on this server. Configure a provider before checkout.",
+        packageId: publicRow.packageId,
+        priceCents: publicRow.priceCents,
+        durationMonths: publicRow.durationMonths,
       },
       503
     );
   }
 
   // Provider integration (Stripe / RevenueCat) goes here. The amount is taken
-  // from the plan's providerProductId, never from the client.
+  // from the selected plan's provider product ID, never from the client.
   return c.json(
     {
       error: "not_implemented",
       message: "Checkout session creation is pending provider integration.",
+      packageId: publicRow.packageId,
+      priceCents: publicRow.priceCents,
+      durationMonths: publicRow.durationMonths,
+      entitlements: publicRow.entitlements,
     },
     501
   );
