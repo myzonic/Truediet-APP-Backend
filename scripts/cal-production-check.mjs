@@ -88,17 +88,21 @@ console.log(`API: ${BASE}\n`);
   else fail("Cal.com configured", `status=${c.status} ${JSON.stringify(d)}`);
 
   const cons = d.consultations || {};
-  if (cons.video && cons.phone && cons.video.eventTypeId)
-    pass(
-      "both consultation event configurations reported",
-      `video=${cons.video.eventTypeId} phone=${cons.phone.eventTypeId}`
-    );
-  else if (d.configured && !d.consultations)
-    pass(
-      "config served by the currently deployed build",
-      "old shape (no consultations/apiBaseUrl yet) - new fields arrive after the redeploy"
-    );
-  else fail("both consultation event configurations reported", JSON.stringify(cons));
+  if (
+    Number(cons.video?.eventTypeId) === 7621486 &&
+    Number(cons.phone?.eventTypeId) === 7735026
+  )
+    pass("distinct official consultation event IDs reported", "video=7621486 phone=7735026");
+  else
+    fail("distinct official consultation event IDs reported", JSON.stringify(cons));
+
+  if (
+    cons.video?.bookingUrl === "https://cal.com/truediet/videocall" &&
+    cons.phone?.bookingUrl === "https://cal.com/truediet/phonecall"
+  )
+    pass("official consultation booking URLs reported", "video and phonecall");
+  else
+    fail("official consultation booking URLs reported", JSON.stringify(cons));
 
   if (d.username) pass("CAL_USERNAME read", d.username);
   else pass("CAL_USERNAME read", "(not configured - optional, fallback in use)");

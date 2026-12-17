@@ -18,10 +18,11 @@ const APP_PORT = 3009;
 const STUB_PORT = 3010;
 const ORIGIN = "http://localhost:8081";
 const WEBHOOK_SECRET = "webhook-secret-for-local-verification-only";
-// Cal event type ids are configuration. The stub echoes whatever the backend
-// forwards, so any non-colliding pair proves the plumbing.
-const VIDEO_EVENT_ID = Number(process.env.CAL_EVENT_TYPE_ID_TEST || 900001);
-const PHONE_EVENT_ID = Number(process.env.CAL_EVENT_TYPE_ID_PHONE_TEST || 900002);
+// The official confirmed IDs. The stub echoes whatever the backend forwards,
+// so no real Cal.com booking is created while the routing is verified.
+const VIDEO_EVENT_ID = 7621486;
+const PHONE_EVENT_ID = 7735026;
+const TEST_PHONE_NUMBER = "+15551234567";
 
 const appBase = `http://127.0.0.1:${APP_PORT}`;
 const DATABASE_URL =
@@ -187,7 +188,9 @@ try {
     CAL_EVENT_TYPE_ID: VIDEO_EVENT_ID,
     CAL_EVENT_TYPE_ID_PHONE: PHONE_EVENT_ID,
     CAL_USERNAME: "truediet",
-    CAL_BOOKING_URL: "https://cal.com/truediet",
+    CAL_BOOKING_URL: "https://cal.com/truediet/videocall",
+    CAL_BOOKING_URL_VIDEO: "https://cal.com/truediet/videocall",
+    CAL_BOOKING_URL_PHONE: "https://cal.com/truediet/phonecall",
     CAL_WEBHOOK_SECRET: WEBHOOK_SECRET,
   });
   const health = await waitForApp();
@@ -208,9 +211,16 @@ try {
     pass("both consultation event types reported", "video=VIDEO_EVENT_ID phone=PHONE_EVENT_ID");
   else fail("both consultation event types reported", JSON.stringify(consultations));
 
-  if (cfg.data?.bookingUrl === "https://cal.com/truediet")
-    pass("booking page exposed", cfg.data.bookingUrl);
-  else fail("booking page exposed", String(cfg.data?.bookingUrl));
+  if (cfg.data?.bookingUrl === "https://cal.com/truediet/videocall")
+    pass("legacy booking page exposed", cfg.data.bookingUrl);
+  else fail("legacy booking page exposed", String(cfg.data?.bookingUrl));
+
+  if (
+    consultations.video?.bookingUrl === "https://cal.com/truediet/videocall" &&
+    consultations.phone?.bookingUrl === "https://cal.com/truediet/phonecall"
+  )
+    pass("distinct official booking URLs reported", "video and phonecall");
+  else fail("distinct official booking URLs reported", JSON.stringify(consultations));
 
   // ---------------------------------------------------------- auth guard
   cookie = "";
@@ -248,7 +258,10 @@ try {
 
   // ---------------------------------------------------------- video booking
   const startIso = new Date(Date.now() + 86400000).toISOString();
-  const video = await api("/api/cal/bookings", { method: "POST", body: { eventTypeId: VIDEO_EVENT_ID, start: startIso } });
+  const video = await api("/api/cal/bookings", {
+    method: "POST",
+    body: { visitType: "video", eventTypeId: VIDEO_EVENT_ID, start: startIso },
+  });
   const vd = video.data || {};
   if (video.status === 201 && vd.id && vd.status === "accepted")
     pass("video booking response", `id=${vd.id} status=${vd.status} start=${vd.startTime}`);
@@ -270,13 +283,41 @@ try {
     pass("video event type forwarded", String(lastBookingBody.eventTypeId));
   else fail("video event type forwarded", String(lastBookingBody.eventTypeId));
 
+  if (
+    lastBookingBody.location?.type === "integration" &&
+    lastBookingBody.location?.integration === "cal-video" &&
+    lastBookingBody.bookingFieldsResponses?.attendeePhoneNumber === undefined
+  )
+    pass("Cal Video location preserved without phone fields", JSON.stringify(lastBookingBody.location));
+  else fail("Cal Video location preserved without phone fields", JSON.stringify(lastBookingBody.location));
+
   // ---------------------------------------------------------- phone booking
   await sleep(4200);
   const phoneStart = new Date(Date.now() + 86400000 * 2).toISOString();
-  const phone = await api("/api/cal/bookings", { method: "POST", body: { eventTypeId: PHONE_EVENT_ID, start: phoneStart } });
+  const phone = await api("/api/cal/bookings", {
+    method: "POST",
+    body: {
+      visitType: "phone",
+      eventTypeId: PHONE_EVENT_ID,
+      start: phoneStart,
+      phoneNumber: TEST_PHONE_NUMBER,
+    },
+  });
   if (phone.status === 201 && phone.data?.id && Number(lastBookingBody.eventTypeId) === PHONE_EVENT_ID)
     pass("phone booking uses its own event type", `id=${phone.data.id} event=PHONE_EVENT_ID`);
   else fail("phone booking uses its own event type", `status=${phone.status} event=${lastBookingBody.eventTypeId}`);
+
+  if (
+    lastBookingBody.location?.type === "attendeePhone" &&
+    lastBookingBody.location?.phone === TEST_PHONE_NUMBER &&
+    lastBookingBody.bookingFieldsResponses?.attendeePhoneNumber === TEST_PHONE_NUMBER
+  )
+    pass("attendee-phone payload generated", `location.type=${lastBookingBody.location?.type}`);
+  else fail("attendee-phone payload generated", JSON.stringify(lastBookingBody.location));
+
+  if (phone.data?.meetingUrl === null)
+    pass("phone booking has no video join URL", "meetingUrl=null");
+  else fail("phone booking has no video join URL", String(phone.data?.meetingUrl));
 
   // ---------------------------------------------------------- appointment persistence
   const appointment = await api("/api/appointments", {

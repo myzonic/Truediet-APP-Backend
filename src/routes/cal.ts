@@ -1,5 +1,12 @@
 import { Hono } from 'hono';
-import { fetchCalSlots, getCalConfigData, isCalConfigured, makeCalBooking } from '../lib/cal.js';
+import {
+  fetchCalSlots,
+  getCalConfigData,
+  isCalConfigured,
+  makeCalBooking,
+  normalizeAttendeePhone,
+  resolveConsultation,
+} from '../lib/cal.js';
 import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse, isUnverifiedUser } from '../lib/session.js';
 
 type Variables = {
@@ -8,12 +15,15 @@ type Variables = {
 
 export const calRoutes = new Hono<{ Variables: Variables }>();
 
-// 1. GET /api/cal/config (Public - returns whether Cal.com is set up & event type)
+// 1. GET /api/cal/config (Public - returns whether Cal.com is set up and the
+// separate phone/video consultation configuration).
 calRoutes.get('/config', (c) => {
   return c.json(getCalConfigData());
 });
 
-// 2. GET /api/cal/slots?dateFrom=...&dateTo=...&eventTypeId=... (Public availability lookup)
+// 2. GET /api/cal/slots?dateFrom=...&dateTo=...&visitType=phone|video (Public)
+// `eventTypeId` is still accepted for older clients, but only when it matches
+// a configured consultation event.
 calRoutes.get('/slots', async (c) => {
   if (!isCalConfigured()) {
     return c.json({ error: 'not_configured', message: 'Cal.com API key is not configured.' }, 503);
@@ -21,17 +31,26 @@ calRoutes.get('/slots', async (c) => {
 
   const dateFrom = c.req.query('dateFrom') || c.req.query('startTime');
   const dateTo = c.req.query('dateTo') || c.req.query('endTime');
+  const visitType = c.req.query('visitType');
   const eventTypeId = c.req.query('eventTypeId');
 
   if (!dateFrom || !dateTo) {
     return c.json({ error: 'bad_request', message: 'dateFrom and dateTo are required query parameters.' }, 400);
   }
 
+  const consultation = resolveConsultation({ visitType, eventTypeId, defaultToVideo: true });
+  if (!consultation) {
+    return c.json(
+      { error: 'bad_request', message: 'visitType or eventTypeId does not match a configured consultation.' },
+      400
+    );
+  }
+
   try {
-    const slots = await fetchCalSlots(dateFrom, dateTo, eventTypeId);
+    const slots = await fetchCalSlots(dateFrom, dateTo, consultation.eventTypeId);
     return c.json(slots);
-  } catch (err: any) {
-    return c.json({ error: 'cal_error', message: err?.message || 'Failed to fetch slots from Cal.com' }, 500);
+  } catch {
+    return c.json({ error: 'cal_error', message: 'Could not load availability from Cal.com.' }, 502);
   }
 });
 
@@ -51,21 +70,32 @@ calRoutes.post('/bookings', async (c) => {
     return unverifiedEmailResponse(c);
   }
 
-  const body = await c.req.json().catch(() => ({}));
-  const { start, eventTypeId, notes, timeZone } = body;
+  const rawBody = await c.req.json().catch(() => ({}));
+  const body: Record<string, unknown> =
+    rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
+  const { start, visitType, eventTypeId, phoneNumber, notes, timeZone } = body;
 
-  const config = getCalConfigData();
-  const targetEventTypeId = eventTypeId || config.eventTypeId;
-
-  if (!start || typeof start !== 'string') {
-    return c.json({ error: 'bad_request', message: 'Start time is required.' }, 400);
-  }
-  const parsedStart = new Date(start);
-  if (Number.isNaN(parsedStart.getTime())) {
+  if (typeof start !== 'string' || Number.isNaN(new Date(start).getTime())) {
     return c.json({ error: 'bad_request', message: 'Start time must be a valid ISO-8601 timestamp.' }, 400);
   }
-  if (!targetEventTypeId) {
-    return c.json({ error: 'bad_request', message: 'eventTypeId is required.' }, 400);
+
+  // The visit type is resolved against server configuration, never trusted
+  // from the client alone. A phone ID cannot be booked as a video visit.
+  const consultation = resolveConsultation({ visitType, eventTypeId, defaultToVideo: true });
+  if (!consultation) {
+    return c.json(
+      { error: 'bad_request', message: 'visitType or eventTypeId does not match a configured consultation.' },
+      400
+    );
+  }
+
+  const normalizedPhone =
+    consultation.visitType === 'phone' ? normalizeAttendeePhone(phoneNumber) : null;
+  if (consultation.visitType === 'phone' && !normalizedPhone) {
+    return c.json(
+      { error: 'bad_request', message: 'A valid phone number is required for a phone consultation.' },
+      400
+    );
   }
 
   // The attendee identity always comes from the session, never from the
@@ -74,21 +104,26 @@ calRoutes.post('/bookings', async (c) => {
   const bookerEmail = user.email;
 
   const safeNotes = typeof notes === 'string' ? notes.trim().slice(0, 2000) : undefined;
-  const safeTimeZone = typeof timeZone === 'string' && /^[A-Za-z_+-]+\/[A-Za-z_+-]+$/.test(timeZone)
-    ? timeZone
-    : undefined;
+  const safeTimeZone =
+    typeof timeZone === 'string' && /^[A-Za-z_+-]+\/[A-Za-z_+-]+$/.test(timeZone)
+      ? timeZone
+      : undefined;
 
   try {
     const booking = await makeCalBooking({
-      eventTypeId: targetEventTypeId,
-      start: parsedStart.toISOString(),
+      visitType: consultation.visitType,
+      eventTypeId: consultation.eventTypeId,
+      start: new Date(start).toISOString(),
       name: bookerName,
       email: bookerEmail,
       notes: safeNotes,
       timeZone: safeTimeZone,
+      phoneNumber: normalizedPhone || undefined,
     });
     return c.json(booking, 201);
-  } catch (err: any) {
-    return c.json({ error: 'booking_failed', message: err?.message || 'Failed to create Cal.com booking' }, 502);
+  } catch {
+    // Upstream messages can contain internal Cal.com details. Return a stable,
+    // non-sensitive failure instead.
+    return c.json({ error: 'booking_failed', message: 'We could not complete this booking. Please try again.' }, 502);
   }
 });

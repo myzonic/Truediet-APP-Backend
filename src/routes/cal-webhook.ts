@@ -4,6 +4,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { appointment, user } from "../db/schema.js";
+import { resolveVisitTypeForEventTypeId } from "../lib/cal.js";
 
 // The signature-verified handler. It is registered on two URL shapes (see the
 // mounts in index.ts) so the subscriber URL entered in the Cal.com dashboard
@@ -117,20 +118,58 @@ async function handleCalWebhook(c: any) {
       return c.json({ received: true, ignored: "invalid_start_time" });
     }
 
-    const meetingUrl =
+    const rawMeetingUrl =
       payload.metadata?.videoCallUrl ||
       payload.videoCallData?.url ||
       payload.location ||
       null;
 
-    const safeMeetingUrl =
-      typeof meetingUrl === "string" ? meetingUrl.slice(0, 2000) : null;
-
     const [existing] = await db
-      .select({ id: appointment.id })
+      .select({ id: appointment.id, visitType: appointment.visitType })
       .from(appointment)
       .where(eq(appointment.bookingId, bookingId))
       .limit(1);
+
+    // Cal.com webhook payloads have used several shapes for the event ID.
+    // Only the configured phone/video IDs can identify the visit format;
+    // unknown IDs are never silently labelled as video.
+    const eventTypeId =
+      payload.eventTypeId ??
+      payload.eventType?.id ??
+      payload.eventType?.eventTypeId ??
+      payload.data?.eventTypeId;
+    let visitType = resolveVisitTypeForEventTypeId(eventTypeId);
+
+    if (!visitType) {
+      const locationType = payload.location?.type ?? payload.locationType;
+      if (locationType === "attendeePhone") visitType = "phone";
+      else if (
+        locationType === "integration" ||
+        (typeof rawMeetingUrl === "string" && /^https?:\/\//i.test(rawMeetingUrl.trim()))
+      ) {
+        visitType = "video";
+      }
+    }
+
+    if (!visitType && !existing) {
+      return c.json({ received: true, ignored: "unknown_event_type" });
+    }
+
+    const finalVisitType: "video" | "phone" | undefined =
+      visitType ||
+      (existing?.visitType === "phone"
+        ? "phone"
+        : existing?.visitType === "video"
+          ? "video"
+          : undefined);
+
+    // A phone booking must never gain a video join URL from a webhook payload.
+    const safeMeetingUrl =
+      finalVisitType === "video" &&
+      typeof rawMeetingUrl === "string" &&
+      /^https?:\/\//i.test(rawMeetingUrl.trim())
+        ? rawMeetingUrl.trim().slice(0, 2000)
+        : null;
 
     if (existing) {
       await db
@@ -141,6 +180,7 @@ async function handleCalWebhook(c: any) {
           isoStart: startDate,
           bookingId,
           meetingUrl: safeMeetingUrl,
+          ...(finalVisitType ? { visitType: finalVisitType } : {}),
           status: "confirmed",
           updatedAt: new Date(),
         })
@@ -152,7 +192,7 @@ async function handleCalWebhook(c: any) {
         isoStart: startDate,
         bookingId,
         meetingUrl: safeMeetingUrl,
-        visitType: "video",
+        visitType: finalVisitType || "video",
         status: "confirmed",
       });
     }

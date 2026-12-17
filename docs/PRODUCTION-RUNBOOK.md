@@ -203,7 +203,12 @@ contain.
 | `TRUSTED_ORIGINS` | Yes | Include the web app origin and `exp://*`, `truediet://*`. |
 | `PORT` | Yes | `3000` |
 | `NODE_ENV` | Recommended | `production` |
-| `CAL_API_KEY`, `CAL_EVENT_TYPE_ID`, `CAL_USERNAME`, `CAL_API_URL` | Optional | Without them `GET /api/cal/config` reports `configured: false`. |
+| `CAL_API_KEY` | Optional | Without it `GET /api/cal/config` reports `configured: false`. Server-side only. |
+| `CAL_API_BASE_URL` | Optional | Prefer `https://api.cal.com/v2`; `CAL_API_URL` is the legacy alias. |
+| `CAL_EVENT_TYPE_ID` | Optional | Must be `7621486` (video). A different value is rejected, not reused for phone. |
+| `CAL_EVENT_TYPE_ID_PHONE` | Required for phone | Must be `7735026`. Missing or video-valued phone config leaves phone unconfigured. |
+| `CAL_BOOKING_URL_VIDEO`, `CAL_BOOKING_URL_PHONE` | Optional | Must be `https://cal.com/truediet/videocall` and `https://cal.com/truediet/phonecall`; the app also exposes these from configuration. `CAL_BOOKING_URL` is legacy only. |
+| `CAL_USERNAME`, `CAL_WEBHOOK_SECRET` | Optional | Username shown in config; webhook secret verifies Cal.com signatures. |
 | `STREAM_API_KEY`, `STREAM_API_SECRET`, `STREAM_APP_ID`, `STREAM_DIETITIAN_USER_ID` | Optional | Without them the video endpoints return 503. |
 | `EXPO_ACCESS_TOKEN` | Optional | Needed for the server to send push notifications. |
 | `STRIPE_SECRET_KEY` | No | Not implemented. Leave unset — setting it flips the server into "payments configured" mode while the checkout route is still a stub. |
