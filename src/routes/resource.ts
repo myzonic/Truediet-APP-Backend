@@ -18,6 +18,7 @@ import {
 } from "../db/schema.js";
 import { parseLimit } from "../lib/validation.js";
 import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse, isUnverifiedUser } from "../lib/session.js";
+import { hasPremiumAccess } from "../lib/premiumAccess.js";
 import { and, desc, eq, ilike } from "drizzle-orm";
 
 export const resourceRoutes = new Hono<{
@@ -1045,11 +1046,15 @@ resourceRoutes.get("/:slug", async (c) => {
       .where(and(eq(entitlement.userId, user.id), eq(entitlement.key, "premium_content")))
       .limit(1);
     const [sub] = await db
-      .select({ status: subscription.status })
+      .select({ status: subscription.status, currentPeriodEnd: subscription.currentPeriodEnd })
       .from(subscription)
       .where(eq(subscription.userId, user.id))
       .limit(1);
-    const hasAccess = Boolean(entitled) || sub?.status === "active" || sub?.status === "trialing";
+    const hasAccess = hasPremiumAccess({
+      entitled: Boolean(entitled),
+      status: sub?.status,
+      currentPeriodEnd: sub?.currentPeriodEnd,
+    });
     if (!hasAccess) {
       return c.json(
         { error: "payment_required", message: "This content requires an active True Diet membership." },

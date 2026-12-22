@@ -3,6 +3,7 @@ import { db } from "../db/index.js";
 import { content, entitlement, registration, subscription } from "../db/schema.js";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse } from "../lib/session.js";
+import { hasPremiumAccess } from "../lib/premiumAccess.js";
 
 type Variables = {
   user: { id: string; name: string; email: string; image?: string | null };
@@ -70,15 +71,16 @@ registrationRoutes.post("/", async (c) => {
       .limit(1);
 
     const [sub] = await db
-      .select({ status: subscription.status })
+      .select({ status: subscription.status, currentPeriodEnd: subscription.currentPeriodEnd })
       .from(subscription)
       .where(eq(subscription.userId, user.id))
       .limit(1);
 
-    const hasAccess =
-      Boolean(entitled) ||
-      sub?.status === "active" ||
-      sub?.status === "trialing";
+    const hasAccess = hasPremiumAccess({
+      entitled: Boolean(entitled),
+      status: sub?.status,
+      currentPeriodEnd: sub?.currentPeriodEnd,
+    });
 
     if (!hasAccess) {
       return c.json(
