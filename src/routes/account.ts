@@ -143,6 +143,7 @@ accountRoutes.get("/export", async (c) => {
       slot: a.slot,
       visitType: a.visitType,
       bookingId: a.bookingId,
+      bookingUid: a.bookingUid,
       meetingUrl: a.meetingUrl,
       status: a.status,
       isoStart: a.isoStart,

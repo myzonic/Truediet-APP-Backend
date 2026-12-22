@@ -6,6 +6,8 @@ import {
   makeCalBooking,
   normalizeAttendeePhone,
   resolveConsultation,
+  isValidCalTimeZone,
+  CalApiError,
 } from '../lib/cal.js';
 import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse, isUnverifiedUser } from '../lib/session.js';
 
@@ -29,13 +31,17 @@ calRoutes.get('/slots', async (c) => {
     return c.json({ error: 'not_configured', message: 'Cal.com API key is not configured.' }, 503);
   }
 
-  const dateFrom = c.req.query('dateFrom') || c.req.query('startTime');
-  const dateTo = c.req.query('dateTo') || c.req.query('endTime');
+  const dateFrom = c.req.query('start') || c.req.query('dateFrom') || c.req.query('startTime');
+  const dateTo = c.req.query('end') || c.req.query('dateTo') || c.req.query('endTime');
+  const timeZone = c.req.query('timeZone') || 'UTC';
   const visitType = c.req.query('visitType');
   const eventTypeId = c.req.query('eventTypeId');
 
   if (!dateFrom || !dateTo) {
-    return c.json({ error: 'bad_request', message: 'dateFrom and dateTo are required query parameters.' }, 400);
+    return c.json({ error: 'bad_request', message: 'start and end are required query parameters.' }, 400);
+  }
+  if (Number.isNaN(new Date(dateFrom).getTime()) || Number.isNaN(new Date(dateTo).getTime()) || !isValidCalTimeZone(timeZone)) {
+    return c.json({ error: 'bad_request', message: 'Valid start, end and timeZone are required.' }, 400);
   }
 
   const consultation = resolveConsultation({ visitType, eventTypeId, defaultToVideo: true });
@@ -47,10 +53,11 @@ calRoutes.get('/slots', async (c) => {
   }
 
   try {
-    const slots = await fetchCalSlots(dateFrom, dateTo, consultation.eventTypeId);
+    const slots = await fetchCalSlots(dateFrom, dateTo, consultation.eventTypeId, timeZone);
     return c.json(slots);
-  } catch {
-    return c.json({ error: 'cal_error', message: 'Could not load availability from Cal.com.' }, 502);
+  } catch (error) {
+    const status = error instanceof CalApiError && error.status >= 400 && error.status < 500 ? error.status : 502;
+    return c.json({ error: 'cal_error', message: 'Could not load availability from Cal.com.' }, status as any);
   }
 });
 

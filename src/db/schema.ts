@@ -363,6 +363,7 @@ export const appointment = pgTable("appointments", {
   isoStart: timestamp("iso_start"),
   visitType: text("visit_type").notNull().default("video"), // 'video' | 'phone'
   bookingId: text("booking_id"),
+  bookingUid: text("booking_uid"),
   meetingUrl: text("meeting_url"),
   callId: text("call_id"),
   status: text("status").notNull().default("requested"), // requested|confirmed|cancelled|completed
@@ -373,6 +374,7 @@ export const appointment = pgTable("appointments", {
   // The booking route looks appointments up by booking id on every insert;
   // without this it scans the whole table.
   index("appointments_booking_id_idx").on(t.bookingId),
+  index("appointments_booking_uid_idx").on(t.bookingUid),
 ]);
 
 export type Appointment = typeof appointment.$inferSelect;

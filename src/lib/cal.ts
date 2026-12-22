@@ -24,6 +24,17 @@ import crypto from "node:crypto";
 
 export type ConsultationType = "video" | "phone";
 
+const DEFAULT_SLOTS_API_VERSION = "2024-09-04";
+const DEFAULT_BOOKINGS_API_VERSION = "2024-08-13";
+const REQUEST_TIMEOUT_MS = 15_000;
+
+export class CalApiError extends Error {
+  constructor(message: string, public readonly status: number, public readonly retryable = status === 408 || status === 429 || status >= 500) {
+    super(message);
+    this.name = "CalApiError";
+  }
+}
+
 /** Public, confirmed Cal.com mapping. These are not secrets. */
 export const OFFICIAL_CONSULTATIONS = {
   video: {
@@ -59,6 +70,14 @@ function getCalApiBase(): string {
     (process.env.CAL_API_BASE_URL || "").trim() || (process.env.CAL_API_URL || "").trim();
   if (configured) return configured.replace(/\/+$/, "");
   return "https://api.cal.com/v2";
+}
+
+function getSlotsApiVersion(): string {
+  return (process.env.CAL_SLOTS_API_VERSION || process.env.CAL_API_VERSION || DEFAULT_SLOTS_API_VERSION).trim();
+}
+
+function getBookingsApiVersion(): string {
+  return (process.env.CAL_BOOKINGS_API_VERSION || process.env.CAL_API_VERSION || DEFAULT_BOOKINGS_API_VERSION).trim();
 }
 
 function isValidHttpUrl(value: string): boolean {
@@ -144,14 +163,12 @@ function getConsultationConfigData(visitType: ConsultationType): CalConsultation
 }
 
 /** HMAC-SHA256 hex signature Cal.com sends in X-Cal-Signature-256. */
-export function verifyCalSignature(rawBody: Buffer, signature: string, secret: string): boolean {
+export function verifyCalSignature(rawBody: Buffer | string, signature: string, secret: string): boolean {
   if (!rawBody || !signature || !secret) return false;
+  const supplied = String(signature).trim().replace(/^sha256=/i, "").toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(supplied)) return false;
   const expected = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
-  const a = Buffer.from(String(signature).trim().toLowerCase(), "utf8");
-  const b = Buffer.from(expected, "utf8");
-  // timingSafeEqual throws on a length mismatch, so compare lengths first.
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+  return crypto.timingSafeEqual(Buffer.from(supplied, "hex"), Buffer.from(expected, "hex"));
 }
 
 export function isCalConfigured(): boolean {
@@ -332,49 +349,66 @@ export function buildCalBookingPayload(data: {
   return payload;
 }
 
-export async function fetchCalSlots(
-  startTime: string,
-  endTime: string,
-  overrideEventTypeId?: string | number
-) {
+export function isValidCalTimeZone(value: string): boolean {
+  if (!value || value.length > 80) return false;
+  try { new Intl.DateTimeFormat("en-US", { timeZone: value }).format(); return true; } catch { return false; }
+}
+
+export type NormalizedCalSlot = { start: string; end?: string };
+
+export function normalizeCalSlots(value: any): Record<string, NormalizedCalSlot[]> {
+  const raw = value?.data?.slots ?? value?.slots ?? value?.data ?? {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const normalized: Record<string, NormalizedCalSlot[]> = {};
+  for (const [date, entries] of Object.entries(raw)) {
+    if (!Array.isArray(entries)) continue;
+    const slots = entries.flatMap((entry: any) => {
+      const start = typeof entry === "string" ? entry : entry?.start || entry?.time;
+      const end = typeof entry === "object" ? entry?.end : undefined;
+      if (typeof start !== "string" || Number.isNaN(new Date(start).getTime())) return [];
+      return [{ start, ...(typeof end === "string" ? { end } : {}) }];
+    });
+    if (slots.length) normalized[date] = slots;
+  }
+  return normalized;
+}
+
+async function calRequest(path: string, init: RequestInit = {}, version: string): Promise<any> {
   const apiKey = getApiKey();
-  if (!apiKey) {
-    throw new Error("Cal.com is not configured on the server. Please set CAL_API_KEY.");
+  if (!apiKey) throw new CalApiError("Cal.com is not configured on the server.", 503, false);
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${apiKey}`);
+  headers.set("Content-Type", "application/json");
+  headers.set("cal-api-version", version);
+  let response: Response;
+  try {
+    response = await fetch(`${getCalApiBase()}${path}`, { ...init, headers, signal: init.signal || AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  } catch (error: any) {
+    if (error?.name === "TimeoutError" || error?.name === "AbortError") throw new CalApiError("Cal.com request timed out.", 504);
+    throw new CalApiError("Cal.com is temporarily unreachable.", 502);
   }
+  const text = await response.text();
+  let body: any = null;
+  try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+  if (!response.ok) throw new CalApiError(String(body?.message || body?.error || `Cal.com API error (${response.status})`).slice(0, 500), response.status);
+  return body;
+}
 
-  const consultation = resolveConsultation({
-    eventTypeId: overrideEventTypeId,
-    defaultToVideo: true,
-  });
-  if (!consultation) {
-    throw new Error("A valid consultation event type is required to fetch available slots.");
-  }
+export async function fetchCalSlots(start: string, end: string, overrideEventTypeId?: string | number, timeZone = "UTC", bookingUidToReschedule?: string) {
+  const consultation = resolveConsultation({ eventTypeId: overrideEventTypeId, defaultToVideo: true });
+  if (!consultation) throw new CalApiError("A valid consultation event type is required to fetch available slots.", 400, false);
+  if (!isValidCalTimeZone(timeZone)) throw new CalApiError("Invalid time zone.", 400, false);
+  const params = new URLSearchParams({ start, end, eventTypeId: String(consultation.eventTypeId), timeZone, format: "range" });
+  if (bookingUidToReschedule) params.set("bookingUidToReschedule", bookingUidToReschedule);
+  const response = await calRequest(`/slots?${params.toString()}`, { method: "GET" }, getSlotsApiVersion());
+  return { slots: normalizeCalSlots(response) };
+}
 
-  // Cal.com v2 expects /v2/slots/available?startTime=...&endTime=...&eventTypeId=...
-  const params = new URLSearchParams({
-    startTime,
-    endTime,
-    eventTypeId: String(consultation.eventTypeId),
-  });
-
-  const url = `${getCalApiBase()}/slots/available?${params.toString()}`;
-  const response = await fetch(url, {
-    method: "GET",
-    headers: {
-      "Authorization": `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-  });
-
-  if (!response.ok) {
-    // Do not forward Cal.com's body; it can contain account/internal details.
-    throw new Error(`Cal.com availability request failed (${response.status}).`);
-  }
-
-  const data = await response.json();
-  // Cal.com v2 wraps slots inside data.data.slots
-  const slots = data?.data?.slots || data?.slots || {};
-  return { slots };
+export async function fetchCalEventTypes() {
+  const username = (process.env.CAL_USERNAME || "").trim();
+  const query = username ? `?username=${encodeURIComponent(username)}` : "";
+  const response = await calRequest(`/event-types${query}`, { method: "GET" }, getBookingsApiVersion());
+  return response?.data ?? response;
 }
 
 function extractVideoMeetingUrl(bookingData: any): string | null {
@@ -465,4 +499,19 @@ export async function makeCalBooking(data: {
     meetingUrl,
     status,
   };
+}
+
+export async function getCalBooking(bookingUid: string) {
+  const response = await calRequest(`/bookings/${encodeURIComponent(bookingUid)}`, { method: "GET" }, getBookingsApiVersion());
+  return response?.data ?? response;
+}
+
+export async function cancelCalBooking(bookingUid: string, cancellationReason = "Cancelled by TrueDiet member") {
+  const response = await calRequest(`/bookings/${encodeURIComponent(bookingUid)}/cancel`, { method: "POST", body: JSON.stringify({ cancellationReason }) }, getBookingsApiVersion());
+  return response?.data ?? response;
+}
+
+export async function rescheduleCalBooking(bookingUid: string, start: string, reason = "Rescheduled by TrueDiet member") {
+  const response = await calRequest(`/bookings/${encodeURIComponent(bookingUid)}/reschedule`, { method: "POST", body: JSON.stringify({ start: new Date(start).toISOString(), reschedulingReason: reason }) }, getBookingsApiVersion());
+  return response?.data ?? response;
 }

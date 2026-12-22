@@ -4,6 +4,7 @@ import { appointment } from "../db/schema.js";
 import { sendPushToUser } from "../lib/push.js";
 import { and, desc, eq, ne } from "drizzle-orm";
 import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse } from "../lib/session.js";
+import { cancelCalBooking, rescheduleCalBooking } from "../lib/cal.js";
 
 type Variables = {
   user: { id: string; name: string; email: string; image?: string | null };
@@ -74,6 +75,7 @@ appointmentRoutes.post("/", async (c) => {
     typeof body.bookingId === "string" || typeof body.bookingId === "number"
       ? String(body.bookingId).slice(0, 200)
       : null;
+  const bookingUid = typeof body.bookingUid === "string" ? body.bookingUid.trim().slice(0, 200) : null;
   const meetingUrl = typeof body.meetingUrl === "string" ? body.meetingUrl.trim().slice(0, 2000) : null;
   const callId = typeof body.callId === "string" ? body.callId.trim().slice(0, 200) : null;
 
@@ -88,11 +90,11 @@ appointmentRoutes.post("/", async (c) => {
 
   // The same booking submitted twice (client retry, two devices) must not
   // create two rows.
-  if (bookingId) {
+  if (bookingId || bookingUid) {
     const [existing] = await db
       .select()
       .from(appointment)
-      .where(eq(appointment.bookingId, bookingId))
+      .where(bookingUid ? eq(appointment.bookingUid, bookingUid) : eq(appointment.bookingId, bookingId!))
       .limit(1);
 
     if (existing) {
@@ -110,6 +112,7 @@ appointmentRoutes.post("/", async (c) => {
           slot,
           visitType,
           meetingUrl: meetingUrl ?? existing.meetingUrl,
+          bookingUid: bookingUid ?? existing.bookingUid,
           callId: callId ?? existing.callId,
           isoStart: isoStart ?? existing.isoStart,
           updatedAt: new Date(),
@@ -138,6 +141,7 @@ appointmentRoutes.post("/", async (c) => {
       slot,
       visitType,
       bookingId,
+      bookingUid,
       meetingUrl,
       callId,
       isoStart,
@@ -174,6 +178,18 @@ appointmentRoutes.patch("/:id", async (c) => {
     return c.json({ error: "invalid_request", message: "A valid status is required" }, 400);
   }
 
+  if (status === "cancelled") {
+    const [current] = await db
+      .select({ bookingUid: appointment.bookingUid })
+      .from(appointment)
+      .where(and(eq(appointment.id, id), eq(appointment.userId, user.id)))
+      .limit(1);
+    if (current?.bookingUid) {
+      try { await cancelCalBooking(current.bookingUid); }
+      catch { return c.json({ error: "cancellation_failed", message: "The calendar booking could not be cancelled." }, 502); }
+    }
+  }
+
   const [updated] = await db
     .update(appointment)
     .set({ status, updatedAt: new Date() })
@@ -197,27 +213,48 @@ appointmentRoutes.patch("/:id", async (c) => {
   return c.json({ appointment: updated });
 });
 
+// POST /api/appointments/:id/reschedule -> reschedule the linked Cal.com booking
+appointmentRoutes.post("/:id/reschedule", async (c) => {
+  const user = c.get("user") as { id: string };
+  const id = c.req.param("id");
+  const body = await c.req.json().catch(() => ({}));
+  const start = typeof body?.start === "string" ? body.start : "";
+  const startDate = new Date(start);
+  if (!start || Number.isNaN(startDate.getTime()) || startDate.getTime() <= Date.now()) {
+    return c.json({ error: "invalid_request", message: "A future start time is required." }, 400);
+  }
+  const [current] = await db.select().from(appointment).where(and(eq(appointment.id, id), eq(appointment.userId, user.id))).limit(1);
+  if (!current) return c.json({ error: "not_found", message: "Appointment not found" }, 404);
+  if (!current.bookingUid) return c.json({ error: "not_reschedulable", message: "This appointment is not linked to a calendar booking." }, 409);
+  try {
+    const remote = await rescheduleCalBooking(current.bookingUid, startDate.toISOString());
+    const [updated] = await db.update(appointment).set({ slot: startDate.toISOString(), isoStart: startDate, updatedAt: new Date() }).where(eq(appointment.id, id)).returning();
+    return c.json({ appointment: updated, booking: remote });
+  } catch { return c.json({ error: "reschedule_failed", message: "The calendar booking could not be rescheduled." }, 502); }
+});
+
 // DELETE /api/appointments/:id -> cancel the caller's appointment
 appointmentRoutes.delete("/:id", async (c) => {
   const user = c.get("user") as { id: string };
   const id = c.req.param("id");
 
-  const deleted = await db
-    .delete(appointment)
-    .where(and(eq(appointment.id, id), eq(appointment.userId, user.id)))
-    .returning();
-
-  if (!deleted.length) {
+  const [current] = await db.select().from(appointment).where(and(eq(appointment.id, id), eq(appointment.userId, user.id))).limit(1);
+  if (!current) {
     return c.json({ error: "not_found", message: "Appointment not found" }, 404);
   }
+  if (current.bookingUid) {
+    try { await cancelCalBooking(current.bookingUid); }
+    catch { return c.json({ error: "cancellation_failed", message: "The calendar booking could not be cancelled." }, 502); }
+  }
+  const [deleted] = await db.update(appointment).set({ status: "cancelled", updatedAt: new Date() }).where(eq(appointment.id, id)).returning();
 
   sendPushToUser(user.id, {
     category: "appointments",
     title: "Appointment cancelled",
-    body: `Your nutrition visit (${deleted[0].slot}) has been cancelled.`,
-    data: { type: "appointment", appointmentId: deleted[0].id, screen: "Telehealth" },
-    dedupeKey: `appointment-cancelled:${deleted[0].id}`,
+    body: `Your nutrition visit (${deleted.slot}) has been cancelled.`,
+    data: { type: "appointment", appointmentId: deleted.id, screen: "Telehealth" },
+    dedupeKey: `appointment-cancelled:${deleted.id}`,
   }).catch(() => undefined);
 
-  return c.json({ deleted: true });
+  return c.json({ deleted: true, appointment: deleted });
 });

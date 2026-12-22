@@ -40,6 +40,7 @@ const fail = (n, d = "") => {
 };
 
 let slotsRequestedWith = null;
+let slotsRequestedVersion = null;
 let lastBookingBody = null;
 
 // ------------------------------------------------------------- stub Cal.com
@@ -53,13 +54,14 @@ const stub = http.createServer((req, res) => {
       res.end(JSON.stringify(obj));
     };
 
-    if (req.method === "GET" && url.pathname === "/v2/slots/available") {
+    if (req.method === "GET" && url.pathname === "/v2/slots") {
       slotsRequestedWith = url.searchParams.get("eventTypeId");
+      slotsRequestedVersion = req.headers["cal-api-version"];
       const start = new Date();
       start.setDate(start.getDate() + 1);
       start.setHours(10, 0, 0, 0);
       const times = [0, 30, 60].map((m) => new Date(start.getTime() + m * 60000).toISOString());
-      send(200, { status: "success", data: { slots: { [start.toISOString().slice(0, 10)]: times.map((t) => ({ time: t })) } } });
+      send(200, { status: "success", data: { slots: { [start.toISOString().slice(0, 10)]: times.map((t) => ({ start: t, end: new Date(new Date(t).getTime() + 15 * 60000).toISOString() })) } } });
       return;
     }
 
@@ -242,19 +244,22 @@ try {
 
   // ---------------------------------------------------------- slots
   const slots = await api(
-    "/api/cal/slots?startTime=" +
+    "/api/cal/slots?start=" +
       encodeURIComponent(new Date().toISOString()) +
-      "&endTime=" +
+      "&end=" +
       encodeURIComponent(new Date(Date.now() + 86400000 * 3).toISOString()) +
+      "&timeZone=Asia%2FKarachi" +
       "&eventTypeId=" + PHONE_EVENT_ID
   );
-  const slotTimes = Object.values(slots.data?.slots || {}).flat().map((s) => s.time || s);
+  const slotTimes = Object.values(slots.data?.slots || {}).flat().map((s) => s.start || s.time || s);
   if (slots.status === 200 && slotTimes.length > 0)
     pass("slots read through the backend", `${slotTimes.length} slot(s), stub event=${slotsRequestedWith}`);
   else fail("slots read through the backend", `status=${slots.status} times=${slotTimes.length}`);
   if (Number(slotsRequestedWith) === PHONE_EVENT_ID)
     pass("slots request used the phone event type", "CAL_EVENT_TYPE_ID_PHONE honoured");
   else fail("slots request used the phone event type", `eventTypeId=${slotsRequestedWith}`);
+  if (slotsRequestedVersion === "2024-09-04") pass("slots request uses Cal API v2 header", slotsRequestedVersion);
+  else fail("slots request uses Cal API v2 header", `version=${slotsRequestedVersion}`);
 
   // ---------------------------------------------------------- video booking
   const startIso = new Date(Date.now() + 86400000).toISOString();
@@ -327,6 +332,7 @@ try {
       visitType: "video",
       isoStart: startIso,
       bookingId: String(vd.id),
+      bookingUid: vd.uid,
       meetingUrl: vd.meetingUrl,
       status: "confirmed",
     },

@@ -1,10 +1,9 @@
 
 import { Hono } from "hono";
-import { createHmac, timingSafeEqual } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { appointment, user } from "../db/schema.js";
-import { resolveVisitTypeForEventTypeId } from "../lib/cal.js";
+import { resolveVisitTypeForEventTypeId, verifyCalSignature } from "../lib/cal.js";
 
 // The signature-verified handler. It is registered on two URL shapes (see the
 // mounts in index.ts) so the subscriber URL entered in the Cal.com dashboard
@@ -23,17 +22,7 @@ async function handleCalWebhook(c: any) {
     return c.json({ error: "missing_signature" }, 401);
   }
 
-  const supplied = signature.replace(/^sha256=/i, "").trim().toLowerCase();
-
-  if (!/^[a-f0-9]{64}$/.test(supplied)) {
-    return c.json({ error: "invalid_signature" }, 401);
-  }
-
-  const expected = createHmac("sha256", secret)
-    .update(rawBody, "utf8")
-    .digest("hex");
-
-  if (!timingSafeEqual(Buffer.from(supplied, "hex"), Buffer.from(expected, "hex"))) {
+  if (!verifyCalSignature(rawBody, signature, secret)) {
     return c.json({ error: "invalid_signature" }, 401);
   }
 
@@ -52,13 +41,15 @@ async function handleCalWebhook(c: any) {
     return c.json({ received: true, ignored: "missing_payload" });
   }
 
-  const bookingIdValue = payload.bookingId ?? payload.id;
+  const bookingUidValue = payload.bookingUid ?? payload.uid ?? payload.booking?.uid;
+  const bookingUid = typeof bookingUidValue === "string" ? bookingUidValue.slice(0, 200) : null;
+  const bookingIdValue = payload.bookingId ?? payload.id ?? payload.booking?.id;
   const bookingId =
     typeof bookingIdValue === "string" || typeof bookingIdValue === "number"
       ? String(bookingIdValue)
       : null;
 
-  if (!bookingId) {
+  if (!bookingId && !bookingUid) {
     return c.json({ received: true, ignored: "missing_booking_id" });
   }
 
@@ -71,7 +62,7 @@ async function handleCalWebhook(c: any) {
           status: "cancelled",
           updatedAt: new Date(),
         })
-        .where(eq(appointment.bookingId, bookingId));
+        .where(bookingUid ? eq(appointment.bookingUid, bookingUid) : eq(appointment.bookingId, bookingId!));
 
       console.log(`[Cal.com webhook] Booking cancelled: ${bookingId}`);
 
@@ -81,7 +72,9 @@ async function handleCalWebhook(c: any) {
     // Only create or synchronize confirmed bookings.
     if (
       trigger !== "BOOKING_CREATED" &&
-      trigger !== "BOOKING_RESCHEDULED"
+      trigger !== "BOOKING_RESCHEDULED" &&
+      trigger !== "BOOKING_REQUESTED" &&
+      trigger !== "BOOKING_REJECTED"
     ) {
       return c.json({ received: true, ignored: trigger || "unknown_event" });
     }
@@ -127,7 +120,7 @@ async function handleCalWebhook(c: any) {
     const [existing] = await db
       .select({ id: appointment.id, visitType: appointment.visitType })
       .from(appointment)
-      .where(eq(appointment.bookingId, bookingId))
+      .where(bookingUid ? eq(appointment.bookingUid, bookingUid) : eq(appointment.bookingId, bookingId!))
       .limit(1);
 
     // Cal.com webhook payloads have used several shapes for the event ID.
@@ -179,6 +172,7 @@ async function handleCalWebhook(c: any) {
           slot: startDate.toISOString(),
           isoStart: startDate,
           bookingId,
+          bookingUid,
           meetingUrl: safeMeetingUrl,
           ...(finalVisitType ? { visitType: finalVisitType } : {}),
           status: "confirmed",
@@ -191,6 +185,7 @@ async function handleCalWebhook(c: any) {
         slot: startDate.toISOString(),
         isoStart: startDate,
         bookingId,
+        bookingUid,
         meetingUrl: safeMeetingUrl,
         visitType: finalVisitType || "video",
         status: "confirmed",
