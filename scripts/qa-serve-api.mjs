@@ -70,6 +70,7 @@ if (pgServer) {
 const adminUrl = new URL(QA_URL);
 adminUrl.pathname = '/postgres';
 const admin = new pg.Pool({ connectionString: adminUrl.toString() });
+console.log('QA fixture phase: recreating dedicated truediet_qa database.');
 await admin.query(`DROP DATABASE IF EXISTS ${QA_DB} WITH (FORCE)`);
 await admin.query(`CREATE DATABASE ${QA_DB}`);
 await admin.end();
@@ -80,6 +81,7 @@ console.log(`Recreated disposable database "${QA_DB}"`);
 // can never race against fixture seeding.
 process.env.DATABASE_URL = QA_URL;
 {
+  console.log('QA fixture phase: applying migrations and content seed.');
   const { drizzle } = await import('drizzle-orm/node-postgres');
   const { migrate } = await import('drizzle-orm/node-postgres/migrator');
   const migratePool = new pg.Pool({ connectionString: QA_URL, max: 1 });
@@ -95,6 +97,7 @@ process.env.DATABASE_URL = QA_URL;
 }
 
 const qa = new pg.Pool({ connectionString: QA_URL });
+console.log('QA fixture phase: seeding synthetic users and sessions.');
 for (let i = 1; i <= 30; i += 1) {
   const user = `qa-user-${String(i).padStart(2, '0')}`;
   await qa.query(
@@ -124,6 +127,7 @@ for (const [slug, capacity] of [
 // Screen 27 fixtures: a published recording URL on a seeded class and a
 // premium entitlement for one synthetic user, so the gated playback path can
 // be exercised without touching production data.
+console.log('QA fixture phase: setting webinar, podcast and premium fixtures.');
 await qa.query(
   `UPDATE content SET media_url = 'https://qa.example/recorded/building-balanced-meals'
    WHERE slug = 'webinar-building-balanced-meals'`
@@ -151,6 +155,7 @@ await qa.query(
 
 // Screen 32 fixtures: an active member with a renewal date and a plan, so the
 // active/canceling subscription states can be exercised against the real API.
+console.log('QA fixture phase: setting subscription fixture.');
 await qa.query(
   `INSERT INTO subscriptions (user_id, plan_id, status, current_period_end)
    SELECT 'qa-user-06', id, 'active', now() + interval '30 days' FROM plans WHERE code = 'premium' LIMIT 1
@@ -158,6 +163,7 @@ await qa.query(
 );
 
 // Screen 34 fixtures: an inbox with two unread and one read notification.
+console.log('QA fixture phase: setting notification fixtures.');
 await qa.query(
   `INSERT INTO notifications (user_id, type, title, body, deeplink, read_at, created_at) VALUES
    ('qa-user-07','webinar','Webinar reminder','Nutrition Labels starts soon','{"screen":"WebinarDetail","params":{"slug":"webinar-nutrition-labels-without-fear"}}',NULL, now()),
@@ -170,6 +176,7 @@ await qa.query(
 // reserved for the destructive Screen 38 tests.
 // qa-user-20/21 are reserved for the JWT session-revocation tests.
 {
+  console.log('QA fixture phase: setting password fixtures.');
   const { hashPassword } = await import('../src/lib/password.js');
   await qa.query('UPDATE "user" SET password = $1 WHERE id = $2', [
     await hashPassword('qa-password-14'),
