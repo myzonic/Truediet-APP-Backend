@@ -75,7 +75,7 @@ export const contentSeed: ContentSeed[] = [
     title: "Protein: context over hype",
     subtitle: "Macronutrients · 7 min read",
     category: "Macronutrients",
-    body: "# Protein: context over hype\n\nWhy protein matters, and how much is usually enough.\n\n## Why protein matters\nProtein provides the building blocks for muscles, organs, and many other tissues, and it helps meals feel satisfying. It can come from animal and plant sources alike.\n\n## Spreading it out\nMany people find it helpful to include a source of protein at most meals rather than concentrating it in one. This can support fullness and steady energy across the day.\n\n## More is not always better\nVery high protein intakes are not necessary for most people and can crowd out other useful foods. A reasonable, varied intake that fits your preferences and activity is a sound approach.\n\n> True Diet provides education, not diagnosis or medical nutrition therapy.",
+    body: "# Protein: context over hype\n\nWhy protein matters and why individual needs differ.\n\n## Why protein matters\nProtein provides the building blocks for muscles, organs, and many other tissues, and it helps meals feel satisfying. It can come from animal and plant sources alike.\n\n## Spreading it out\nMany people find it helpful to include a source of protein at most meals rather than concentrating it in one. This can support fullness and steady energy across the day.\n\n## More is not always better\nVery high protein intakes are not necessary for most people and can crowd out other useful foods. A reasonable, varied intake that fits your preferences and activity is a sound approach.\n\n> True Diet provides education, not diagnosis or medical nutrition therapy.",
     durationMinutes: 7,
   },
   {
@@ -120,7 +120,7 @@ export const contentSeed: ContentSeed[] = [
     title: "Ingredient lists and marketing claims",
     subtitle: "Food Labels · 5 min read",
     category: "Food Labels",
-    body: "# Ingredient lists and marketing claims\n\nHow to look past front-of-pack wording.\n\n## Front of pack sells\nTerms like \"natural\", \"light\", or \"made with real fruit\" are marketing. They are often not strongly regulated and do not necessarily indicate a healthier choice.\n\n## The ingredient list\nIngredients are listed by weight, from most to least. For a quick sense of what a product is mostly made of, the first few ingredients are the most informative.\n\n> True Diet provides education, not diagnosis or medical nutrition therapy.",
+    body: "# Ingredient lists and marketing claims\n\nHow to look past front-of-pack wording.\n\n## Read claims in context\nSome front-of-package phrases, such as \"light,\" have defined criteria under U.S. labeling rules. Other wording may have broader or less specific meanings. Read the Nutrition Facts panel and ingredient list to understand a product in context; a front-label claim alone does not show whether it fits your needs.\n\n## The ingredient list\nIngredients are listed by weight, from most to least. For a quick sense of what a product is mostly made of, the first few ingredients are the most informative.\n\n> True Diet provides education, not diagnosis or medical nutrition therapy.",
     durationMinutes: 5,
   },
   {
