@@ -106,6 +106,48 @@
       "when": 1797949902171,
       "tag": "0014_cal_booking_uid",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798150000000,
+      "tag": "0014_push_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798150001000,
+      "tag": "0015_resource_hub",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798150002000,
+      "tag": "0016_user_password",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798150003000,
+      "tag": "0017_resource_hub_seed",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798150004000,
+      "tag": "0018_webinar_details_and_capacity",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798150005000,
+      "tag": "0019_notifications",
+      "breakpoints": true
     }
   ]
 }
