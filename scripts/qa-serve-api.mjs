@@ -23,37 +23,53 @@ const databaseDir = join(serverRoot, '.pgdata-qa');
 const QA_PG_PORT = Number(process.env.QA_PG_PORT) || 5433;
 const QA_DB = process.env.QA_PG_DATABASE || 'truediet_qa';
 const API_PORT = Number(process.env.QA_API_PORT) || 3100;
-const QA_URL = `postgresql://postgres:postgres@127.0.0.1:${QA_PG_PORT}/${QA_DB}`;
+const externalQaUrl = process.env.TRUEDIET_QA_DATABASE_URL?.trim();
+const QA_URL = externalQaUrl || `postgresql://postgres:postgres@127.0.0.1:${QA_PG_PORT}/${QA_DB}`;
 export const QA_STAFF_KEY = 'qa-staff-key-not-a-production-secret';
 
-if (QA_DB === 'truediet' || !QA_URL.includes(`:${QA_PG_PORT}/`)) {
-  throw new Error(`Refusing to run: ${QA_URL} is not an isolated QA database.`);
+const parsedQaUrl = new URL(QA_URL);
+if (
+  parsedQaUrl.protocol !== 'postgres:' && parsedQaUrl.protocol !== 'postgresql:'
+) {
+  throw new Error('Refusing to run: QA database URL must use PostgreSQL.');
+}
+if (decodeURIComponent(parsedQaUrl.pathname.slice(1)) !== 'truediet_qa') {
+  throw new Error('Refusing to run: QA database name must be truediet_qa.');
+}
+if (externalQaUrl && !['127.0.0.1', 'localhost'].includes(parsedQaUrl.hostname)) {
+  throw new Error('Refusing to run: external QA database must be bound to loopback.');
 }
 
-const pgServer = new EmbeddedPostgres({
-  databaseDir,
-  user: 'postgres',
-  password: 'postgres',
-  port: QA_PG_PORT,
-  persistent: true,
-});
+const pgServer = externalQaUrl
+  ? null
+  : new EmbeddedPostgres({
+      databaseDir,
+      user: 'postgres',
+      password: 'postgres',
+      port: QA_PG_PORT,
+      persistent: true,
+    });
 
 let api;
 const shutdown = async () => {
   if (api && api.exitCode === null) api.kill();
-  await pgServer.stop().catch(() => undefined);
+  if (pgServer) await pgServer.stop().catch(() => undefined);
   process.exit(0);
 };
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 
-if (!existsSync(join(databaseDir, 'PG_VERSION'))) await pgServer.initialise();
-await pgServer.start();
-console.log(`QA PostgreSQL running on 127.0.0.1:${QA_PG_PORT}`);
+if (pgServer) {
+  if (!existsSync(join(databaseDir, 'PG_VERSION'))) await pgServer.initialise();
+  await pgServer.start();
+  console.log(`QA PostgreSQL running on 127.0.0.1:${QA_PG_PORT}`);
+} else {
+  console.log('Using loopback-only disposable PostgreSQL service for QA.');
+}
 
-const admin = new pg.Pool({
-  connectionString: `postgresql://postgres:postgres@127.0.0.1:${QA_PG_PORT}/postgres`,
-});
+const adminUrl = new URL(QA_URL);
+adminUrl.pathname = '/postgres';
+const admin = new pg.Pool({ connectionString: adminUrl.toString() });
 await admin.query(`DROP DATABASE IF EXISTS ${QA_DB} WITH (FORCE)`);
 await admin.query(`CREATE DATABASE ${QA_DB}`);
 await admin.end();
