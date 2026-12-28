@@ -124,6 +124,8 @@ async function issueUserSession(
   const sessionToken = generateToken();
   const jti = crypto.randomUUID();
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+  // Validate signing configuration before writing a database session row.
+  const token = await createJWT(userRecord.id, userRecord.email, jti);
 
   await drizzleDB.insert(session).values({
     id: sessionId,
@@ -134,8 +136,6 @@ async function issueUserSession(
     ipAddress: c.req.header("x-forwarded-for") || c.req.header("remote-addr") || "",
     userAgent: c.req.header("user-agent") || "",
   });
-
-  const token = await createJWT(userRecord.id, userRecord.email, jti);
   setSessionCookie(c, token);
 
   return {
