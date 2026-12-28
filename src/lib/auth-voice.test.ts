@@ -5,9 +5,9 @@ import { parseTranscriptIntoFoodItems } from "../routes/voice.js";
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || "qa-only-secret-that-is-at-least-32-characters-long";
 
-test("bcrypt password hashing and verification works", async () => {
+test("Argon2id password hashing and verification works", async () => {
   const hash = await hashPassword("StrongPass123!");
-  assert.ok(hash.startsWith("$2"), `Expected secure hash prefix, got ${hash.slice(0, 6)}`);
+  assert.ok(hash.startsWith("$argon2id$"), `Expected Argon2id hash prefix, got ${hash.slice(0, 10)}`);
   const ok = await verifyPassword("StrongPass123!", hash);
   assert.equal(ok, true);
   const bad = await verifyPassword("WrongPassword", hash);

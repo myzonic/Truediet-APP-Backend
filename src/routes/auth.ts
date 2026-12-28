@@ -281,7 +281,7 @@ auth.post("/login", async (c) => {
     }
 
     // Upgrade legacy scrypt/bcrypt hashes transparently on sign-in.
-    if (!storedHash.startsWith("$2")) {
+    if (!storedHash.startsWith("$argon2id$") ) {
       const upgraded = await hashPassword(String(password));
       await drizzleDB
         .update(user)

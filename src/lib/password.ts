@@ -1,10 +1,11 @@
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "crypto";
 import bcrypt from "bcryptjs";
+import argon2 from "argon2";
 
 /**
  * Custom authentication password hashing & signed JWT utilities.
  *
- * - New passwords use bcrypt (cost factor 12) while the release keeps all
+ * - New passwords use Argon2id while the release keeps all
  *   existing scrypt/bcrypt hashes verifiable without a data migration.
  * - Verification supports:
  *   1. bcrypt hashes (`$2a$`, `$2b$`, `$2y$`)
@@ -17,7 +18,6 @@ import bcrypt from "bcryptjs";
  */
 
 const SCRYPT_KEY_LENGTH = 64;
-const BCRYPT_ROUNDS = 12;
 
 function getJwtSecret(): string {
   const secret = process.env.JWT_SECRET || process.env.AUTH_SECRET;
@@ -30,12 +30,14 @@ function getJwtSecret(): string {
 export function assertJwtSecretConfigured(): void { getJwtSecret(); }
 
 export async function hashPassword(password: string): Promise<string> {
-  return bcrypt.hash(password, BCRYPT_ROUNDS);
+  return argon2.hash(password, { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 });
 }
 
 export async function verifyPassword(password: string, hashedPassword: string): Promise<boolean> {
   try {
     if (!hashedPassword) return false;
+
+    if (hashedPassword.startsWith("$argon2id$")) return await argon2.verify(hashedPassword, password);
 
     // 1. Standard bcrypt hash ($2a$, $2b$, $2y$)
     if (hashedPassword.startsWith("$2a$") || hashedPassword.startsWith("$2b$") || hashedPassword.startsWith("$2y$")) {
