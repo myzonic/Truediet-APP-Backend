@@ -303,6 +303,13 @@ auth.post("/logout", async (c) => {
     const context = await getAuthContextFromRequest(c);
     if (context) {
       await drizzleDB.delete(session).where(eq(session.id, context.session.id));
+    } else {
+      // Older app builds submit the opaque session token in the request body.
+      // It is a high-entropy credential and only revokes the exact matching row.
+      const body = await c.req.json().catch(() => ({}));
+      if (typeof body?.token === "string" && body.token.length >= 32) {
+        await drizzleDB.delete(session).where(eq(session.token, body.token));
+      }
     }
     clearSessionCookie(c);
     return c.json({ success: true });
@@ -343,6 +350,7 @@ auth.post("/refresh", async (c) => {
 
     // Atomic compare-and-swap: only the currently active jti can rotate.
     // A replay of the previous JWT cannot create another live token.
+    const newJWT = await createJWT(context.user.id, context.user.email, newJti);
     const rotated = await drizzleDB.update(session)
       .set({
         jti: newJti,
@@ -361,7 +369,6 @@ auth.post("/refresh", async (c) => {
       return c.json({ error: "invalid_token", message: "Session was already rotated or revoked" }, 401);
     }
 
-    const newJWT = await createJWT(context.user.id, context.user.email, newJti);
     setSessionCookie(c, newJWT);
     return c.json({
       token: newJWT,
@@ -415,7 +422,7 @@ auth.get("/session", async (c) => {
     session: {
       id: context.session.id,
       userId: userRecord.id,
-      token: context.session.token,
+      token: context.presentedToken,
       expiresAt: context.session.expiresAt,
     },
   });
