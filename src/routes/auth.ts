@@ -957,16 +957,54 @@ auth.get("/google/callback", async (c) => {
     }
 
     const issued = await issueUserSession(c, targetUser);
+    // Never place bearer credentials in a deep-link URL. Exchange a short-lived,
+    // single-use code in the app instead.
+    const code = generateToken();
+    await drizzleDB.insert(verification).values({
+      id: crypto.randomUUID(),
+      identifier: `google_oauth:${code}`,
+      value: JSON.stringify(issued),
+      expiresAt: new Date(Date.now() + 60_000),
+    });
     const sep = appRedirect.includes("?") ? "&" : "?";
     const redirectTarget =
-      `${appRedirect}${sep}token=${encodeURIComponent(issued.token)}` +
-      `&sessionToken=${encodeURIComponent(issued.session.token)}` +
+      `${appRedirect}${sep}code=${encodeURIComponent(code)}` +
       `&isNewUser=${isNewUser ? "1" : "0"}`;
 
     return c.redirect(redirectTarget, 302);
   } catch (error: any) {
     console.error("[google-oauth] callback error:", error?.message || error);
     return c.redirect(`${appRedirect}?error=${encodeURIComponent("Google sign-in failed. Please try again.")}`, 302);
+  }
+});
+
+// POST /api/auth/google/exchange
+// Consume the short-lived OAuth code exactly once and return the session over HTTPS.
+auth.post("/google/exchange", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const code = typeof body?.code === "string" ? body.code.trim() : "";
+    if (code.length < 32 || code.length > 128) {
+      return c.json({ error: "invalid_oauth_code", message: "Google sign-in code is invalid or expired." }, 400);
+    }
+
+    const consumed = await drizzleDB.delete(verification).where(and(
+      eq(verification.identifier, `google_oauth:${code}`),
+      gt(verification.expiresAt, new Date()),
+    )).returning({ value: verification.value });
+
+    if (!consumed[0]) {
+      return c.json({ error: "invalid_oauth_code", message: "Google sign-in code is invalid, expired, or already used." }, 400);
+    }
+
+    const issued = JSON.parse(consumed[0].value);
+    if (!issued?.token || !issued?.session?.token || !issued?.user?.id) {
+      return c.json({ error: "invalid_oauth_code", message: "Google sign-in code could not be verified." }, 400);
+    }
+    return c.json(issued);
+  } catch (error: any) {
+    console.error("[google-oauth] code exchange error:", error?.message || error);
+    return c.json({ error: "internal_error", message: "Google sign-in could not be completed." }, 500);
   }
 });
 
