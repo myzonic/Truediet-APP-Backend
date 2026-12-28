@@ -27,6 +27,8 @@ function getJwtSecret(): string {
   return secret;
 }
 
+export function assertJwtSecretConfigured(): void { getJwtSecret(); }
+
 export async function hashPassword(password: string): Promise<string> {
   return bcrypt.hash(password, BCRYPT_ROUNDS);
 }

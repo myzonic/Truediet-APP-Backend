@@ -31,8 +31,13 @@ import { pool } from "./db/index.js";
 import * as dotenv from "dotenv";
 
 import auth from "./routes/auth.js";
+import { assertJwtSecretConfigured } from "./lib/password.js";
 
 dotenv.config();
+
+// Fail closed before binding a port; never run the auth API with a fallback
+// signing key or an accidentally short secret.
+assertJwtSecretConfigured();
 
 const app = new Hono();
 
