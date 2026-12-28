@@ -1,4 +1,6 @@
 import { test } from "node:test";
+import { createHmac } from "node:crypto";
+import { createJWT, verifyJWT } from "./password.js";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
 import { rateLimit, resetRateLimits, accountKey, createRedisStore, setRateLimitStore, resetRateLimitStore } from "./rateLimit.js";
@@ -257,5 +259,49 @@ test("an unavailable store fails closed with 503, never bypassing the limit", as
     assert.equal((await res.json()).error, "rate_limit_unavailable");
   } finally {
     resetRateLimitStore();
+  }
+});
+
+
+test("JWTs require a signed three-part token and a matching session jti", async () => {
+  const previous = process.env.JWT_SECRET;
+  process.env.JWT_SECRET = "test-only-jwt-signing-secret-at-least-32-chars";
+  try {
+    const token = await createJWT("member-1", "member@example.com", "session-jti-1");
+    const payload = await verifyJWT(token);
+    assert.equal(payload?.userId, "member-1");
+    assert.equal(payload?.jti, "session-jti-1");
+    assert.ok((payload?.exp ?? 0) > Math.floor(Date.now() / 1000));
+
+    const parts = token.split(".");
+    const tampered = `${parts[0]}.${parts[1]}.${parts[2].slice(0, -1)}x`;
+    assert.equal(await verifyJWT(tampered), null);
+
+    const unsigned = Buffer.from(JSON.stringify({ userId: "member-1", exp: Math.floor(Date.now() / 1000) + 60 })).toString("base64url");
+    assert.equal(await verifyJWT(unsigned), null);
+  } finally {
+    if (previous === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previous;
+  }
+});
+
+test("JWT verifier rejects a correctly signed payload without a jti", async () => {
+  const previous = process.env.JWT_SECRET;
+  const secret = "test-only-jwt-signing-secret-at-least-32-chars";
+  process.env.JWT_SECRET = secret;
+  try {
+    const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+    const payload = Buffer.from(JSON.stringify({
+      userId: "member-1",
+      email: "member@example.com",
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(Date.now() / 1000) + 60,
+    })).toString("base64url");
+    const input = `${header}.${payload}`;
+    const signature = createHmac("sha256", secret).update(input).digest("base64url");
+    assert.equal(await verifyJWT(`${input}.${signature}`), null);
+  } finally {
+    if (previous === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previous;
   }
 });
