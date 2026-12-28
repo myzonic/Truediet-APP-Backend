@@ -6,7 +6,7 @@ import { getUserByEmail, getUserById } from "../db/queries.js";
 import { user, session, profile, verification, account } from "../db/schema.js";
 import { sendAuthEmail, isEmailConfigured, describeTransport } from "../lib/email.js";
 import { passwordResetEmail, emailVerificationEmail } from "../lib/email-templates.js";
-import { getAuthUserFromRequest, getVerifiedAuthUserFromRequest, unverifiedEmailResponse, isUnverifiedUser } from "../lib/session.js";
+import { getAuthUserFromRequest, getAuthContextFromRequest, getVerifiedAuthUserFromRequest, unverifiedEmailResponse, isUnverifiedUser } from "../lib/session.js";
 import { rateLimit, accountKey, peekJson } from "../lib/rateLimit.js";
 import { bodyLimit } from "../lib/bodyLimit.js";
 
@@ -121,11 +121,13 @@ async function issueUserSession(
   userRecord: { id: string; name: string; email: string; image?: string | null; emailVerified?: boolean }
 ) {
   const sessionId = crypto.randomUUID();
+  const jti = crypto.randomUUID();
   const sessionToken = generateToken();
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
 
   await drizzleDB.insert(session).values({
     id: sessionId,
+    jti,
     expiresAt,
     token: sessionToken,
     userId: userRecord.id,
@@ -133,7 +135,7 @@ async function issueUserSession(
     userAgent: c.req.header("user-agent") || "",
   });
 
-  const token = await createJWT(userRecord.id, userRecord.email);
+  const token = await createJWT(userRecord.id, userRecord.email, jti);
   setSessionCookie(c, token);
 
   return {
@@ -278,7 +280,7 @@ auth.post("/login", async (c) => {
       return c.json({ error: "invalid_credentials", message: "Invalid email or password" }, 401);
     }
 
-    // Upgrade legacy scrypt hash to bcrypt transparently on sign-in
+    // Upgrade legacy scrypt/bcrypt hashes transparently on sign-in.
     if (!storedHash.startsWith("$2")) {
       const upgraded = await hashPassword(String(password));
       await drizzleDB
@@ -298,12 +300,8 @@ auth.post("/login", async (c) => {
 // POST /api/auth/logout
 auth.post("/logout", async (c) => {
   try {
-    const body = await c.req.json().catch(() => ({}));
-    const { token } = body;
-
-    if (token) {
-      await drizzleDB.delete(session).where(eq(session.token, String(token)));
-    }
+    const context = await getAuthContextFromRequest(c);
+    if (context) await drizzleDB.delete(session).where(eq(session.id, context.session.id));
     clearSessionCookie(c);
     return c.json({ success: true });
   } catch (error: any) {
@@ -332,26 +330,19 @@ auth.post("/logout-all", async (c) => {
 // POST /api/auth/refresh
 auth.post("/refresh", async (c) => {
   try {
-    const body = await c.req.json().catch(() => ({}));
-    const { token } = body;
-
-    if (!token) {
-      return c.json({ error: "invalid_token", message: "Token is required" }, 401);
-    }
-
-    const payload = await verifyJWT(String(token));
-    if (!payload) {
+    const context = await getAuthContextFromRequest(c);
+    if (!context) {
       return c.json({ error: "invalid_token", message: "Invalid or expired token" }, 401);
     }
-
-    const userRecord = await getUserById(payload.userId);
-    if (!userRecord) {
-      return c.json({ error: "user_not_found", message: "User not found" }, 404);
-    }
-
-    const newJWT = await createJWT(userRecord.id, userRecord.email);
+    const newJti = crypto.randomUUID();
+    const newOpaqueToken = generateToken();
+    const newExpiresAt = new Date(Date.now() + SESSION_TTL_MS);
+    const rotated = await drizzleDB.update(session).set({ jti: newJti, token: newOpaqueToken, expiresAt: newExpiresAt, updatedAt: new Date() })
+      .where(and(eq(session.id, context.session.id), eq(session.jti, context.session.jti))).returning();
+    if (!rotated[0]) return c.json({ error: "invalid_token", message: "Session was already rotated or revoked" }, 401);
+    const newJWT = await createJWT(context.user.id, context.user.email, newJti);
     setSessionCookie(c, newJWT);
-    return c.json({ token: newJWT });
+    return c.json({ token: newJWT, session: { id: context.session.id, userId: context.user.id, expiresAt: newExpiresAt } });
   } catch (error: any) {
     console.error("Refresh error:", error?.message || error);
     return c.json({ error: "internal_error", message: "Something went wrong. Please try again." }, 500);
@@ -381,13 +372,13 @@ auth.get("/me", async (c) => {
 
 // GET /api/auth/session
 auth.get("/session", async (c) => {
-  const userRecord = await getAuthUserFromRequest(c);
-  if (!userRecord) {
+  const context = await getAuthContextFromRequest(c);
+  if (!context) {
     return c.json({ error: "unauthorized", message: "Invalid or expired token" }, 401);
   }
 
-  const token = await createJWT(userRecord.id, userRecord.email);
-  setSessionCookie(c, token);
+  const userRecord = context.user;
+  setSessionCookie(c, context.presentedToken);
 
   return c.json({
     user: {
@@ -400,8 +391,8 @@ auth.get("/session", async (c) => {
     session: {
       id: userRecord.id,
       userId: userRecord.id,
-      token,
-      expiresAt: new Date(Date.now() + SESSION_TTL_MS),
+      token: context.presentedToken,
+      expiresAt: context.session.expiresAt,
     },
   });
 });
@@ -934,17 +925,45 @@ auth.get("/google/callback", async (c) => {
       });
     }
 
-    const issued = await issueUserSession(c, targetUser);
+    // Never put an access/refresh token in a redirect URL. A short-lived,
+    // single-use exchange code is redeemed by the native client over HTTPS.
+    const exchangeCode = generateToken();
+    await drizzleDB.insert(verification).values({
+      id: crypto.randomUUID(),
+      identifier: `google_exchange:${targetUser.id}`,
+      value: exchangeCode,
+      expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+    });
     const sep = appRedirect.includes("?") ? "&" : "?";
-    const redirectTarget =
-      `${appRedirect}${sep}token=${encodeURIComponent(issued.token)}` +
-      `&sessionToken=${encodeURIComponent(issued.session.token)}` +
-      `&isNewUser=${isNewUser ? "1" : "0"}`;
+    const redirectTarget = `${appRedirect}${sep}code=${encodeURIComponent(exchangeCode)}&isNewUser=${isNewUser ? "1" : "0"}`;
 
     return c.redirect(redirectTarget, 302);
   } catch (error: any) {
     console.error("[google-oauth] callback error:", error?.message || error);
     return c.redirect(`${appRedirect}?error=${encodeURIComponent("Google sign-in failed. Please try again.")}`, 302);
+  }
+});
+
+// POST /api/auth/google/exchange { code }
+// Redeems the callback code once and returns the normal custom-auth session.
+auth.post("/google/exchange", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const code = typeof body?.code === "string" ? body.code.trim() : "";
+    if (!code) return c.json({ error: "invalid_code", message: "OAuth exchange code is required" }, 400);
+    const rows = await drizzleDB.select().from(verification).where(eq(verification.value, code)).limit(1);
+    const row = rows[0];
+    if (!row || !row.identifier.startsWith("google_exchange:") || new Date(row.expiresAt as any).getTime() <= Date.now()) {
+      return c.json({ error: "invalid_code", message: "OAuth exchange code is invalid or expired" }, 401);
+    }
+    const consumed = await drizzleDB.delete(verification).where(eq(verification.id, row.id)).returning();
+    if (!consumed[0]) return c.json({ error: "invalid_code", message: "OAuth exchange code was already used" }, 401);
+    const userRecord = await getUserById(row.identifier.slice("google_exchange:".length));
+    if (!userRecord) return c.json({ error: "user_not_found", message: "Google account no longer exists" }, 404);
+    return c.json(await issueUserSession(c, userRecord));
+  } catch (error: any) {
+    console.error("Google exchange error:", error?.message || error);
+    return c.json({ error: "internal_error", message: "Google sign-in could not be completed" }, 500);
   }
 });
 

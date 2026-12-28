@@ -4,28 +4,27 @@ import bcrypt from "bcryptjs";
 /**
  * Custom authentication password hashing & signed JWT utilities.
  *
- * - New passwords use bcrypt (cost factor 12) as required by the security spec.
+ * - New passwords use bcrypt (cost factor 12) while the release keeps all
+ *   existing scrypt/bcrypt hashes verifiable without a data migration.
  * - Verification supports:
  *   1. bcrypt hashes (`$2a$`, `$2b$`, `$2y$`)
  *   2. scrypt hashes (`scrypt:<saltHex>:<keyHex>`)
  *   3. legacy `<saltHex>:<keyHex>` scrypt hashes from the original database
  *   so existing production accounts continue signing in seamlessly without any
  *   database reset.
- * - JWTs are HMAC-SHA256 signed (`header.payload.signature`) with secret key
- *   derived from `JWT_SECRET || AUTH_SECRET || BETTER_AUTH_SECRET`, while still
- *   accepting legacy unsigned tokens during rolling upgrades if needed.
+ * - JWTs are HMAC-SHA256 signed (`header.payload.signature`) with a required
+ *   configured secret. Unsigned legacy tokens are deliberately rejected.
  */
 
 const SCRYPT_KEY_LENGTH = 64;
 const BCRYPT_ROUNDS = 12;
 
 function getJwtSecret(): string {
-  return (
-    process.env.JWT_SECRET ||
-    process.env.AUTH_SECRET ||
-    process.env.BETTER_AUTH_SECRET ||
-    "truediet-production-jwt-signing-secret-v1"
-  );
+  const secret = process.env.JWT_SECRET || process.env.AUTH_SECRET;
+  if (!secret || secret.length < 32) {
+    throw new Error("JWT_SECRET must be configured with at least 32 characters");
+  }
+  return secret;
 }
 
 export async function hashPassword(password: string): Promise<string> {
@@ -72,14 +71,15 @@ export async function verifyPassword(password: string, hashedPassword: string): 
   }
 }
 
-export async function createJWT(userId: string, email: string): Promise<string> {
+export async function createJWT(userId: string, email: string, jti: string): Promise<string> {
+  if (!jti) throw new Error("JWT jti is required");
   const now = Math.floor(Date.now() / 1000);
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
   const payload = Buffer.from(
     JSON.stringify({
       userId,
       email,
-      jti: randomBytes(8).toString("hex"),
+      jti,
       iat: now,
       exp: now + 60 * 60 * 24 * 7,
     })
@@ -89,7 +89,7 @@ export async function createJWT(userId: string, email: string): Promise<string> 
   return `${signingInput}.${sig}`;
 }
 
-export async function verifyJWT(token: string): Promise<{ userId: string; email: string } | null> {
+export async function verifyJWT(token: string): Promise<{ userId: string; email: string; jti: string; exp: number; iat: number } | null> {
   try {
     if (!token) return null;
     const parts = token.split(".");
@@ -103,24 +103,15 @@ export async function verifyJWT(token: string): Promise<{ userId: string; email:
       if (a.length !== b.length || !timingSafeEqual(a, b)) {
         return null;
       }
+      const parsedHeader = JSON.parse(Buffer.from(header, "base64url").toString("utf8"));
+      if (parsedHeader.alg !== "HS256" || parsedHeader.typ !== "JWT") return null;
       const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
       const now = Math.floor(Date.now() / 1000);
-      if (!payload.exp || payload.exp < now || !payload.userId) {
+      if (!payload.exp || payload.exp <= now || !payload.userId || !payload.jti || !payload.iat) {
         return null;
       }
-      return { userId: String(payload.userId), email: String(payload.email || "") };
+      return { userId: String(payload.userId), email: String(payload.email || ""), jti: String(payload.jti), exp: Number(payload.exp), iat: Number(payload.iat) };
     }
-
-    // Legacy single-segment base64url token fallback for already-signed-in clients
-    if (parts.length === 1) {
-      const payload = JSON.parse(Buffer.from(token, "base64url").toString("utf8"));
-      const now = Math.floor(Date.now() / 1000);
-      if (!payload.exp || payload.exp < now || !payload.userId) {
-        return null;
-      }
-      return { userId: String(payload.userId), email: String(payload.email || "") };
-    }
-
     return null;
   } catch {
     return null;
