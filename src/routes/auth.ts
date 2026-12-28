@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { drizzleDB } from "../db/index.js";
 import { hashPassword, verifyPassword, createJWT } from "../lib/password.js";
 import { getUserByEmail, getUserById } from "../db/queries.js";
