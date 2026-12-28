@@ -56,13 +56,14 @@ export async function verifyPassword(password: string, hashedPassword: string): 
   }
 }
 
-export async function createJWT(userId: string, email: string): Promise<string> {
+export async function createJWT(userId: string, email: string, jti: string): Promise<string> {
+  if (!jti || typeof jti !== "string") throw new Error("JWT jti is required");
   const now = Math.floor(Date.now() / 1000);
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
   const payload = Buffer.from(JSON.stringify({
     userId,
     email,
-    jti: randomBytes(16).toString("hex"),
+    jti,
     iat: now,
     exp: now + 60 * 60 * 24 * 7,
   })).toString("base64url");
@@ -71,7 +72,7 @@ export async function createJWT(userId: string, email: string): Promise<string> 
   return `${signingInput}.${signature}`;
 }
 
-export async function verifyJWT(token: string): Promise<{ userId: string; email: string } | null> {
+export async function verifyJWT(token: string): Promise<{ userId: string; email: string; jti: string; exp: number; iat: number } | null> {
   try {
     if (!token) return null;
     const parts = token.split(".");
@@ -91,10 +92,12 @@ export async function verifyJWT(token: string): Promise<{ userId: string; email:
     const now = Math.floor(Date.now() / 1000);
     if (
       typeof payload.userId !== "string" || !payload.userId ||
+      typeof payload.jti !== "string" || !payload.jti ||
+      typeof payload.iat !== "number" || !Number.isFinite(payload.iat) ||
       typeof payload.exp !== "number" || !Number.isFinite(payload.exp) || payload.exp <= now
     ) return null;
 
-    return { userId: payload.userId, email: typeof payload.email === "string" ? payload.email : "" };
+    return { userId: payload.userId, email: typeof payload.email === "string" ? payload.email : "", jti: payload.jti, exp: payload.exp, iat: payload.iat };
   } catch {
     return null;
   }

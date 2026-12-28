@@ -6,7 +6,7 @@ import { getUserByEmail, getUserById } from "../db/queries.js";
 import { user, session, profile, verification, account } from "../db/schema.js";
 import { sendAuthEmail, isEmailConfigured, describeTransport } from "../lib/email.js";
 import { passwordResetEmail, emailVerificationEmail } from "../lib/email-templates.js";
-import { getAuthUserFromRequest, getVerifiedAuthUserFromRequest, unverifiedEmailResponse, isUnverifiedUser } from "../lib/session.js";
+import { getAuthContextFromRequest, getAuthUserFromRequest, getVerifiedAuthUserFromRequest, unverifiedEmailResponse, isUnverifiedUser } from "../lib/session.js";
 import { rateLimit, accountKey, peekJson } from "../lib/rateLimit.js";
 import { bodyLimit } from "../lib/bodyLimit.js";
 
@@ -122,10 +122,12 @@ async function issueUserSession(
 ) {
   const sessionId = crypto.randomUUID();
   const sessionToken = generateToken();
+  const jti = crypto.randomUUID();
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
 
   await drizzleDB.insert(session).values({
     id: sessionId,
+    jti,
     expiresAt,
     token: sessionToken,
     userId: userRecord.id,
@@ -133,7 +135,7 @@ async function issueUserSession(
     userAgent: c.req.header("user-agent") || "",
   });
 
-  const token = await createJWT(userRecord.id, userRecord.email);
+  const token = await createJWT(userRecord.id, userRecord.email, jti);
   setSessionCookie(c, token);
 
   return {
@@ -298,11 +300,9 @@ auth.post("/login", async (c) => {
 // POST /api/auth/logout
 auth.post("/logout", async (c) => {
   try {
-    const body = await c.req.json().catch(() => ({}));
-    const { token } = body;
-
-    if (token) {
-      await drizzleDB.delete(session).where(eq(session.token, String(token)));
+    const context = await getAuthContextFromRequest(c);
+    if (context) {
+      await drizzleDB.delete(session).where(eq(session.id, context.session.id));
     }
     clearSessionCookie(c);
     return c.json({ success: true });
@@ -332,26 +332,41 @@ auth.post("/logout-all", async (c) => {
 // POST /api/auth/refresh
 auth.post("/refresh", async (c) => {
   try {
-    const body = await c.req.json().catch(() => ({}));
-    const { token } = body;
-
-    if (!token) {
-      return c.json({ error: "invalid_token", message: "Token is required" }, 401);
-    }
-
-    const payload = await verifyJWT(String(token));
-    if (!payload) {
+    const context = await getAuthContextFromRequest(c);
+    if (!context || context.kind !== "jwt" || !context.session.jti) {
       return c.json({ error: "invalid_token", message: "Invalid or expired token" }, 401);
     }
 
-    const userRecord = await getUserById(payload.userId);
-    if (!userRecord) {
-      return c.json({ error: "user_not_found", message: "User not found" }, 404);
+    const newJti = crypto.randomUUID();
+    const newOpaqueToken = generateToken();
+    const newExpiresAt = new Date(Date.now() + SESSION_TTL_MS);
+
+    // Atomic compare-and-swap: only the currently active jti can rotate.
+    // A replay of the previous JWT cannot create another live token.
+    const rotated = await drizzleDB.update(session)
+      .set({
+        jti: newJti,
+        token: newOpaqueToken,
+        expiresAt: newExpiresAt,
+        updatedAt: new Date(),
+      })
+      .where(and(
+        eq(session.id, context.session.id),
+        eq(session.jti, context.session.jti),
+        gt(session.expiresAt, new Date()),
+      ))
+      .returning({ id: session.id });
+
+    if (!rotated[0]) {
+      return c.json({ error: "invalid_token", message: "Session was already rotated or revoked" }, 401);
     }
 
-    const newJWT = await createJWT(userRecord.id, userRecord.email);
+    const newJWT = await createJWT(context.user.id, context.user.email, newJti);
     setSessionCookie(c, newJWT);
-    return c.json({ token: newJWT });
+    return c.json({
+      token: newJWT,
+      session: { id: context.session.id, userId: context.user.id, token: newOpaqueToken, expiresAt: newExpiresAt },
+    });
   } catch (error: any) {
     console.error("Refresh error:", error?.message || error);
     return c.json({ error: "internal_error", message: "Something went wrong. Please try again." }, 500);
@@ -381,13 +396,13 @@ auth.get("/me", async (c) => {
 
 // GET /api/auth/session
 auth.get("/session", async (c) => {
-  const userRecord = await getAuthUserFromRequest(c);
-  if (!userRecord) {
+  const context = await getAuthContextFromRequest(c);
+  if (!context) {
     return c.json({ error: "unauthorized", message: "Invalid or expired token" }, 401);
   }
 
-  const token = await createJWT(userRecord.id, userRecord.email);
-  setSessionCookie(c, token);
+  const userRecord = context.user;
+  setSessionCookie(c, context.presentedToken);
 
   return c.json({
     user: {
@@ -398,10 +413,10 @@ auth.get("/session", async (c) => {
       emailVerified: Boolean(userRecord.emailVerified),
     },
     session: {
-      id: userRecord.id,
+      id: context.session.id,
       userId: userRecord.id,
-      token,
-      expiresAt: new Date(Date.now() + SESSION_TTL_MS),
+      token: context.session.token,
+      expiresAt: context.session.expiresAt,
     },
   });
 });

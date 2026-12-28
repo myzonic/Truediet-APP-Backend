@@ -20,6 +20,9 @@ export const user = pgTable("user", {
 
 export const session = pgTable("session", {
   id: text("id").primaryKey(),
+  // Unique identifier bound to the signed JWT for this exact database session.
+  // Nullable for legacy rows; those sessions require a fresh sign-in.
+  jti: text("jti"),
   expiresAt: timestamp("expires_at").notNull(),
   token: text("token").notNull().unique(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -31,6 +34,7 @@ export const session = pgTable("session", {
     .references(() => user.id, { onDelete: "cascade" }),
 }, (t) => [
   index("session_user_id_idx").on(t.userId),
+  uniqueIndex("session_jti_unique").on(t.jti),
 ]);
 
 export const account = pgTable("account", {
