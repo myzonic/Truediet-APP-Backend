@@ -274,7 +274,8 @@ test("JWTs require a signed three-part token and a matching session jti", async 
     assert.ok((payload?.exp ?? 0) > Math.floor(Date.now() / 1000));
 
     const parts = token.split(".");
-    const tampered = `${parts[0]}.${parts[1]}.${parts[2].slice(0, -1)}x`;
+    const changedSignature = (parts[2][0] === "a" ? "b" : "a") + parts[2].slice(1);
+    const tampered = `${parts[0]}.${parts[1]}.${changedSignature}`;
     assert.equal(await verifyJWT(tampered), null);
 
     const unsigned = Buffer.from(JSON.stringify({ userId: "member-1", exp: Math.floor(Date.now() / 1000) + 60 })).toString("base64url");
