@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { and, eq } from "drizzle-orm";
 import { drizzleDB } from "../db/index.js";
-import { hashPassword, verifyPassword, createJWT, verifyJWT } from "../lib/password.js";
+import { hashPassword, verifyPassword, createJWT } from "../lib/password.js";
 import { getUserByEmail, getUserById } from "../db/queries.js";
 import { user, session, profile, verification, account } from "../db/schema.js";
 import { sendAuthEmail, isEmailConfigured, describeTransport } from "../lib/email.js";
