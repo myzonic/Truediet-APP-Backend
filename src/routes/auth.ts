@@ -1,11 +1,11 @@
 import { Hono } from "hono";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { drizzleDB } from "../db/index.js";
 import { hashPassword, verifyPassword, createJWT, verifyJWT } from "../lib/password.js";
 import { getUserByEmail, getUserById } from "../db/queries.js";
 import { user, session, profile, verification, account } from "../db/schema.js";
 import { sendAuthEmail, isEmailConfigured, describeTransport } from "../lib/email.js";
-import { passwordResetEmail, emailVerificationEmail } from "../lib/email-templates.js";
+import { passwordResetEmail, emailVerificationEmail, passwordChangedEmail, welcomeEmail } from "../lib/email-templates.js";
 import { getAuthUserFromRequest, getAuthContextFromRequest, getVerifiedAuthUserFromRequest, unverifiedEmailResponse, isUnverifiedUser } from "../lib/session.js";
 import { rateLimit, accountKey, peekJson } from "../lib/rateLimit.js";
 import { bodyLimit } from "../lib/bodyLimit.js";
@@ -84,7 +84,7 @@ async function createAndSendVerificationEmail(
 
   await drizzleDB.insert(verification).values({
     id: crypto.randomUUID(),
-    identifier: userRecord.email.toLowerCase(),
+    identifier: `email_verification:${userRecord.email.toLowerCase()}`,
     value: verifyToken,
     expiresAt,
   });
@@ -226,6 +226,12 @@ auth.post("/register", async (c) => {
         email: normalizedEmail,
       });
       verificationDispatched = vRes.sent;
+    }
+
+    if (isEmailConfigured()) {
+      const welcome = welcomeEmail(normalizedName, `${getPublicOrigin(c)}/`);
+      const result = await sendAuthEmail({ to: normalizedEmail, subject: welcome.subject, text: welcome.text, html: welcome.html });
+      if (!result.ok) console.error(`[auth] welcome email failed for ${normalizedEmail}:`, result.error);
     }
 
     return c.json({
@@ -456,7 +462,10 @@ async function verifyTokenAndMarkEmailVerified(token: string) {
     return { ok: false, code: "TOKEN_EXPIRED", message: "This verification link has expired. Request a new one from the app." };
   }
 
-  const targetUser = await getUserByEmail(verificationRow.identifier.toLowerCase());
+  const emailIdentifier = verificationRow.identifier.startsWith("email_verification:")
+    ? verificationRow.identifier.slice("email_verification:".length)
+    : verificationRow.identifier;
+  const targetUser = await getUserByEmail(emailIdentifier.toLowerCase());
   if (!targetUser) {
     return { ok: false, code: "USER_NOT_FOUND", message: "This account no longer exists." };
   }
@@ -587,13 +596,13 @@ auth.post("/forgot-password", async (c) => {
 
     const resetToken = generateToken();
     const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
+    const resetTokenRowId = crypto.randomUUID();
 
     // Only the newest request remains usable. This prevents an older email
     // from resetting the password after a later request superseded it.
-    await drizzleDB.delete(verification).where(eq(verification.identifier, userRecord.email.toLowerCase()));
     await drizzleDB.insert(verification).values({
-      id: crypto.randomUUID(),
-      identifier: userRecord.email.toLowerCase(),
+      id: resetTokenRowId,
+      identifier: `password_reset:${userRecord.email.toLowerCase()}`,
       value: resetToken,
       expiresAt,
     });
@@ -610,11 +619,16 @@ auth.post("/forgot-password", async (c) => {
       });
 
       if (!result.ok) {
+        await drizzleDB.delete(verification).where(eq(verification.id, resetTokenRowId));
         console.error(`[auth] password reset email failed for ${userRecord.email}:`, result.error);
         // Keep the response indistinguishable from an unknown account. The
         // provider failure is recorded only in the safe server log above.
         return c.json({ status: true, success: true });
       }
+      await drizzleDB.delete(verification).where(and(
+        eq(verification.identifier, `password_reset:${userRecord.email.toLowerCase()}`),
+        ne(verification.id, resetTokenRowId),
+      ));
     }
 
     const payload: Record<string, unknown> = { status: true, success: true };
@@ -661,6 +675,12 @@ auth.post("/reset-password", async (c) => {
         400
       );
     }
+    if (!verificationRow.identifier.startsWith("password_reset:")) {
+      return c.json(
+        { status: false, success: false, code: "INVALID_TOKEN", error: "invalid_token", message: "This reset link is invalid or has already been used." },
+        400
+      );
+    }
     if (new Date(verificationRow.expiresAt as any).getTime() < now.getTime()) {
       await drizzleDB.delete(verification).where(eq(verification.id, verificationRow.id));
       return c.json(
@@ -669,7 +689,8 @@ auth.post("/reset-password", async (c) => {
       );
     }
 
-    const userRecord = await getUserByEmail(verificationRow.identifier.toLowerCase());
+    const resetEmail = verificationRow.identifier.slice("password_reset:".length);
+    const userRecord = await getUserByEmail(resetEmail.toLowerCase());
     if (!userRecord) {
       return c.json({ status: false, success: false, code: "USER_NOT_FOUND", error: "user_not_found", message: "User not found" }, 404);
     }
@@ -741,6 +762,13 @@ auth.post("/change-password", async (c) => {
     // Revoke existing sessions and issue a fresh token for the active device
     await drizzleDB.delete(session).where(eq(session.userId, userRecord.id));
     const issued = await issueUserSession(c, userRecord);
+
+    if (isEmailConfigured()) {
+      const supportUrl = process.env.SUPPORT_URL || `${getPublicOrigin(c)}/support`;
+      const changed = passwordChangedEmail(userRecord.name, supportUrl);
+      const result = await sendAuthEmail({ to: userRecord.email, subject: changed.subject, text: changed.text, html: changed.html });
+      if (!result.ok) console.error(`[auth] password changed email failed for ${userRecord.email}:`, result.error);
+    }
 
     return c.json({ success: true, ...issued });
   } catch (error: any) {
