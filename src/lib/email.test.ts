@@ -8,7 +8,7 @@ import {
   sendAuthEmail,
   verifyConnection,
 } from "./email.js";
-import { emailVerificationEmail, passwordResetEmail } from "./email-templates.js";
+import { emailVerificationEmail, passwordChangedEmail, passwordResetEmail, welcomeEmail } from "./email-templates.js";
 
 const LINK = "https://api.true-diet.com/reset?token=abcDEF1234567890";
 
@@ -51,6 +51,21 @@ test("email verification template carries the link and the expiry", () => {
   assert.ok(t.text.includes("verify-email?token=t0k"), "text contains the link");
   assert.ok(/60 minutes/.test(t.text), "text states the expiry");
   assert.ok(t.html.includes("verify-email?token=t0k"), "html contains the link");
+});
+
+test("transactional templates share True Diet branding and safe CTA markup", () => {
+  const templates = [
+    passwordResetEmail("Sam", LINK),
+    emailVerificationEmail("Sam", "https://api.true-diet.com/verify-email?token=t0k"),
+    welcomeEmail("Sam", "https://api.true-diet.com"),
+    passwordChangedEmail("Sam", "https://api.true-diet.com/support"),
+  ];
+  for (const template of templates) {
+    assert.match(template.html, /TRUE DIET/);
+    assert.match(template.html, /Real Nutrition\. Real Science\. Real Results\./);
+    assert.match(template.html, /#054B70/);
+    assert.ok(template.text.length > 40);
+  }
 });
 
 test("templates escape a hostile display name", () => {

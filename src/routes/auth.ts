@@ -588,6 +588,9 @@ auth.post("/forgot-password", async (c) => {
     const resetToken = generateToken();
     const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
 
+    // Only the newest request remains usable. This prevents an older email
+    // from resetting the password after a later request superseded it.
+    await drizzleDB.delete(verification).where(eq(verification.identifier, userRecord.email.toLowerCase()));
     await drizzleDB.insert(verification).values({
       id: crypto.randomUUID(),
       identifier: userRecord.email.toLowerCase(),
@@ -608,7 +611,9 @@ auth.post("/forgot-password", async (c) => {
 
       if (!result.ok) {
         console.error(`[auth] password reset email failed for ${userRecord.email}:`, result.error);
-        return c.json({ error: "email_failed", message: "Could not send password reset email. Please try again." }, 502);
+        // Keep the response indistinguishable from an unknown account. The
+        // provider failure is recorded only in the safe server log above.
+        return c.json({ status: true, success: true });
       }
     }
 

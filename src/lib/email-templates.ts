@@ -15,23 +15,27 @@ function escapeHtml(value: string): string {
 }
 
 const SHELL_CSS = [
-  "body{margin:0;background:#F4F8F7;font-family:Helvetica,Arial,sans-serif;color:#1B2A2A}",
-  ".card{max-width:560px;margin:0 auto;background:#fff;border:1px solid #DCE7E4;border-radius:16px;padding:32px 28px}",
-  ".brand{font-size:13px;letter-spacing:2px;font-weight:700;color:#0B6B5B;text-transform:uppercase;margin:0 0 20px}",
-  "h1{font-size:22px;line-height:1.3;margin:0 0 14px;color:#0B3B36}",
-  "p{font-size:15px;line-height:1.6;margin:0 0 14px;color:#33413F}",
-  ".btn{display:block;text-align:center;background:#0B3B36;color:#fff;text-decoration:none;",
-  "border-radius:12px;padding:16px 22px;font-size:16px;font-weight:700;margin:22px 0 6px}",
-  ".alt{font-size:12px;line-height:1.5;color:#6B7C7A;word-break:break-all}",
-  ".note{font-size:12px;line-height:1.6;color:#6B7C7A;border-top:1px solid #E7EEEC;padding-top:16px;margin-top:8px}",
+  "body{margin:0;background:#F5F9FB;font-family:Arial,Helvetica,sans-serif;color:#17324D}",
+  ".wrap{padding:24px 12px}",
+  ".card{max-width:560px;margin:0 auto;background:#fff;border:1px solid #D8E5EC;border-radius:12px;padding:32px 28px}",
+  ".brand{font-size:16px;letter-spacing:2px;font-weight:800;color:#054B70;text-transform:uppercase;margin:0 0 4px}",
+  ".tagline{font-size:12px;line-height:1.5;color:#64A826;margin:0 0 24px}",
+  "h1{font-size:22px;line-height:1.3;margin:0 0 14px;color:#054B70}",
+  "p{font-size:15px;line-height:1.6;margin:0 0 14px;color:#334B5E}",
+  ".btn{display:block;text-align:center;background:#054B70;color:#fff;text-decoration:none;border-radius:8px;padding:15px 22px;font-size:16px;font-weight:700;margin:22px 0 6px}",
+  ".alt{font-size:12px;line-height:1.5;color:#6B7C7A;word-break:break-word}",
+  ".note{font-size:12px;line-height:1.6;color:#6B7C7A;border-top:1px solid #E3EDF2;padding-top:16px;margin-top:8px}",
+  ".footer{font-size:11px;line-height:1.5;color:#6B7C7A;margin-top:24px}",
 ].join("");
 
 function shell(title: string, bodyHtml: string): string {
   return (
     `<!doctype html><html><head><meta charset="utf-8">` +
-    `<meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<meta name="viewport" content="width=device-width,initial-scale=1"><style>${SHELL_CSS}</style>` +
     `<title>${escapeHtml(title)}</title></head><body>` +
-    `<div class="card"><p class="brand">True Diet</p>${bodyHtml}</div>` +
+    `<div class="wrap"><div class="card"><p class="brand">TRUE DIET</p>` +
+    `<p class="tagline">Real Nutrition. Real Science. Real Results.</p>${bodyHtml}` +
+    `<p class="footer">TRUE DIET · Evidence-based nutrition education</p></div></div>` +
     `</body></html>`
   );
 }
@@ -107,5 +111,32 @@ export function emailVerificationEmail(
       `<p class="note">If you did not create this account, you can ignore this email.</p>`
   );
 
+  return { subject, text, html };
+}
+
+export interface TransactionalEmailTemplate { subject: string; text: string; html: string; }
+
+export function welcomeEmail(name: string, nextUrl: string): TransactionalEmailTemplate {
+  const safeName = name || "there";
+  const subject = "Welcome to True Diet";
+  const text = `Hi ${safeName},\n\nWelcome to True Diet — Real Nutrition. Real Science. Real Results.\n\nContinue your nutrition profile here:\n${nextUrl}\n\nTrue Diet\n`;
+  const html = shell(subject,
+    `<h1>Welcome to True Diet</h1>` +
+    `<p>Hi ${escapeHtml(safeName)}, your account is ready for evidence-based nutrition education and practical tools.</p>` +
+    `<a class="btn" href="${escapeHtml(nextUrl)}">Continue to True Diet</a>`
+  );
+  return { subject, text, html };
+}
+
+export function passwordChangedEmail(name: string, supportUrl: string): TransactionalEmailTemplate {
+  const safeName = name || "there";
+  const subject = "Your True Diet password was changed";
+  const text = `Hi ${safeName},\n\nYour True Diet password was changed successfully. If you did not make this change, contact support immediately:\n${supportUrl}\n\nTrue Diet\n`;
+  const html = shell(subject,
+    `<h1>Password changed</h1>` +
+    `<p>Hi ${escapeHtml(safeName)}, your True Diet password was changed successfully.</p>` +
+    `<p class="note">If you did not make this change, contact support immediately.</p>` +
+    `<a class="btn" href="${escapeHtml(supportUrl)}">Contact support</a>`
+  );
   return { subject, text, html };
 }
