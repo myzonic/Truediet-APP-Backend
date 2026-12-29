@@ -594,6 +594,12 @@ auth.post("/forgot-password", async (c) => {
       return c.json({ status: true, success: true });
     }
 
+    // No transport means no usable reset link can be delivered. Return the
+    // same generic response but do not create an orphan token row.
+    if (!isEmailConfigured()) {
+      return c.json({ status: true, success: true });
+    }
+
     const resetToken = generateToken();
     const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
     const resetTokenRowId = crypto.randomUUID();
@@ -610,35 +616,27 @@ auth.post("/forgot-password", async (c) => {
     const fullResetUrl = `${getPublicOrigin(c)}/reset?token=${encodeURIComponent(resetToken)}`;
     const template = passwordResetEmail(userRecord.name, fullResetUrl, RESET_TOKEN_TTL_MS / 60000);
 
-    if (isEmailConfigured()) {
-      const result = await sendAuthEmail({
-        to: userRecord.email,
-        subject: template.subject,
-        text: template.text,
-        html: template.html,
-      });
+    const result = await sendAuthEmail({
+      to: userRecord.email,
+      subject: template.subject,
+      text: template.text,
+      html: template.html,
+    });
 
-      if (!result.ok) {
-        await drizzleDB.delete(verification).where(eq(verification.id, resetTokenRowId));
-        console.error(`[auth] password reset email failed for ${userRecord.email}:`, result.error);
-        // Keep the response indistinguishable from an unknown account. The
-        // provider failure is recorded only in the safe server log above.
-        return c.json({ status: true, success: true });
-      }
-      await drizzleDB.delete(verification).where(and(
-        eq(verification.identifier, `password_reset:${userRecord.email.toLowerCase()}`),
-        ne(verification.id, resetTokenRowId),
-      ));
+    if (!result.ok) {
+      await drizzleDB.delete(verification).where(eq(verification.id, resetTokenRowId));
+      console.error(`[auth] password reset email failed for ${userRecord.email}:`, result.error);
+      // Keep the response indistinguishable from an unknown account. The
+      // provider failure is recorded only in the safe server log above.
+      return c.json({ status: true, success: true });
     }
+
+    await drizzleDB.delete(verification).where(and(
+      eq(verification.identifier, `password_reset:${userRecord.email.toLowerCase()}`),
+      ne(verification.id, resetTokenRowId),
+    ));
 
     const payload: Record<string, unknown> = { status: true, success: true };
-    // Only expose the reset token outside production, and never when email is
-    // configured. Returning it whenever email was unconfigured leaked a usable
-    // reset token to anyone who knew an email address.
-    if (process.env.NODE_ENV !== "production" && !isEmailConfigured()) {
-      payload.resetToken = resetToken;
-    }
-
     return c.json(payload);
   } catch (error: any) {
     console.error("Forgot password error:", error?.message || error);

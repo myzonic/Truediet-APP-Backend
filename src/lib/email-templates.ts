@@ -32,11 +32,15 @@ function shell(title: string, bodyHtml: string): string {
   return (
     `<!doctype html><html><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width,initial-scale=1"><style>${SHELL_CSS}</style>` +
-    `<title>${escapeHtml(title)}</title></head><body>` +
-    `<div class="wrap"><div class="card"><p class="brand">TRUE DIET</p>` +
-    `<p class="tagline">Real Nutrition. Real Science. Real Results.</p>${bodyHtml}` +
-    `<p class="footer">TRUE DIET · Evidence-based nutrition education</p></div></div>` +
-    `</body></html>`
+    `<title>${escapeHtml(title)}</title></head>` +
+    `<body style="margin:0;background:#F5F9FB;font-family:Arial,Helvetica,sans-serif;color:#17324D;">` +
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F5F9FB;"><tr><td align="center" style="padding:24px 12px;">` +
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background:#FFFFFF;border:1px solid #D8E5EC;border-radius:12px;"><tr><td style="padding:32px 28px;">` +
+    `<p style="font-size:16px;letter-spacing:2px;font-weight:800;color:#054B70;text-transform:uppercase;margin:0 0 4px;">TRUE DIET</p>` +
+    `<p style="font-size:12px;line-height:1.5;color:#64A826;margin:0 0 24px;">Real Nutrition. Real Science. Real Results.</p>` +
+    `${bodyHtml}` +
+    `<p style="font-size:11px;line-height:1.5;color:#6B7C7A;margin:24px 0 0;">TRUE DIET · Evidence-based nutrition education</p>` +
+    `</td></tr></table></td></tr></table></body></html>`
   );
 }
 
@@ -70,7 +74,7 @@ export function passwordResetEmail(
     subject,
     `<h1>Hi ${escapeHtml(safeName)},</h1>` +
       `<p>Someone asked to reset the password for your True Diet account.</p>` +
-      `<a class="btn" href="${escapeHtml(url)}">Set a new password</a>` +
+      `<a class="btn" href="${escapeHtml(url)}" style="display:block;text-align:center;background:#054B70;color:#FFFFFF;text-decoration:none;border-radius:8px;padding:15px 22px;font-size:16px;font-weight:700;margin:22px 0 6px;">Set a new password</a>` +
       `<p class="alt">This link is valid for ${expiresMinutes} minutes and can be used only once.</p>` +
       `<p class="alt">${escapeHtml(url)}</p>` +
       `<p class="note">If you did not request this, you can safely ignore this email - ` +
@@ -105,7 +109,7 @@ export function emailVerificationEmail(
     subject,
     `<h1>Confirm your email</h1>` +
       `<p>Hi ${escapeHtml(safeName)}, confirm this address to finish setting up your True Diet account.</p>` +
-      `<a class="btn" href="${escapeHtml(url)}">Verify my email</a>` +
+      `<a class="btn" href="${escapeHtml(url)}" style="display:block;text-align:center;background:#054B70;color:#FFFFFF;text-decoration:none;border-radius:8px;padding:15px 22px;font-size:16px;font-weight:700;margin:22px 0 6px;">Verify my email</a>` +
       `<p class="alt">Valid for ${expiresMinutes} minutes.</p>` +
       `<p class="alt">${escapeHtml(url)}</p>` +
       `<p class="note">If you did not create this account, you can ignore this email.</p>`
@@ -123,7 +127,7 @@ export function welcomeEmail(name: string, nextUrl: string): TransactionalEmailT
   const html = shell(subject,
     `<h1>Welcome to True Diet</h1>` +
     `<p>Hi ${escapeHtml(safeName)}, your account is ready for evidence-based nutrition education and practical tools.</p>` +
-    `<a class="btn" href="${escapeHtml(nextUrl)}">Continue to True Diet</a>`
+    `<a class="btn" href="${escapeHtml(nextUrl)}" style="display:block;text-align:center;background:#054B70;color:#FFFFFF;text-decoration:none;border-radius:8px;padding:15px 22px;font-size:16px;font-weight:700;margin:22px 0 6px;">Continue to True Diet</a>`
   );
   return { subject, text, html };
 }
@@ -136,7 +140,7 @@ export function passwordChangedEmail(name: string, supportUrl: string): Transact
     `<h1>Password changed</h1>` +
     `<p>Hi ${escapeHtml(safeName)}, your True Diet password was changed successfully.</p>` +
     `<p class="note">If you did not make this change, contact support immediately.</p>` +
-    `<a class="btn" href="${escapeHtml(supportUrl)}">Contact support</a>`
+    `<a class="btn" href="${escapeHtml(supportUrl)}" style="display:block;text-align:center;background:#054B70;color:#FFFFFF;text-decoration:none;border-radius:8px;padding:15px 22px;font-size:16px;font-weight:700;margin:22px 0 6px;">Contact support</a>`
   );
   return { subject, text, html };
 }

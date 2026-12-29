@@ -64,6 +64,8 @@ test("transactional templates share True Diet branding and safe CTA markup", () 
     assert.match(template.html, /TRUE DIET/);
     assert.match(template.html, /Real Nutrition\. Real Science\. Real Results\./);
     assert.match(template.html, /#054B70/);
+    assert.match(template.html, /role="presentation"/);
+    assert.match(template.html, /style="[^"]*background:#054B70/);
     assert.ok(template.text.length > 40);
   }
 });
