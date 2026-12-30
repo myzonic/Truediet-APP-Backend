@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { db } from "../db/index.js";
 import { appointment } from "../db/schema.js";
 import { sendPushToUser } from "../lib/push.js";
+import { confirmedBookingIdentity, hasConfirmedBooking } from "../lib/appointmentContract.js";
 import { and, desc, eq, ne } from "drizzle-orm";
 import { getVerifiedAuthUserFromRequest, unverifiedEmailResponse } from "../lib/session.js";
 import { cancelCalBooking, rescheduleCalBooking } from "../lib/cal.js";
@@ -71,11 +72,7 @@ appointmentRoutes.post("/", async (c) => {
   }
 
   const visitType = body.visitType === "phone" ? "phone" : "video";
-  const bookingId =
-    typeof body.bookingId === "string" || typeof body.bookingId === "number"
-      ? String(body.bookingId).slice(0, 200)
-      : null;
-  const bookingUid = typeof body.bookingUid === "string" ? body.bookingUid.trim().slice(0, 200) : null;
+  const { bookingId, bookingUid } = confirmedBookingIdentity(body);
   const meetingUrl = typeof body.meetingUrl === "string" ? body.meetingUrl.trim().slice(0, 2000) : null;
   const callId = typeof body.callId === "string" ? body.callId.trim().slice(0, 200) : null;
 
@@ -87,7 +84,7 @@ appointmentRoutes.post("/", async (c) => {
 
   // Appointment rows represent confirmed external bookings only. A failed or
   // interrupted Cal.com request must not create a misleading local request.
-  if (!bookingId && !bookingUid) {
+  if (!hasConfirmedBooking(body)) {
     return c.json(
       { error: "booking_not_confirmed", message: "A confirmed Cal.com booking is required." },
       409

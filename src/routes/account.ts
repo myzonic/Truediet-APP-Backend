@@ -15,6 +15,7 @@ import {
   hungerCheckin,
   appointment,
   registration,
+  weightEntry,
 } from "../db/schema.js";
 import { eq, inArray } from "drizzle-orm";
 import { verifyPassword } from "../lib/password.js";
@@ -92,6 +93,11 @@ accountRoutes.get("/export", async (c) => {
     .from(hungerCheckin)
     .where(eq(hungerCheckin.userId, userId));
 
+  const weightRows = await db
+    .select()
+    .from(weightEntry)
+    .where(eq(weightEntry.userId, userId));
+
   const appointmentRows = await db
     .select()
     .from(appointment)
@@ -137,6 +143,12 @@ accountRoutes.get("/export", async (c) => {
       fullnessAfter: c2.fullnessAfter,
       note: c2.note,
       createdAt: c2.createdAt,
+    })),
+    weightEntries: weightRows.map((w) => ({
+      id: w.id,
+      weight: w.weight,
+      recordedAt: w.recordedAt,
+      createdAt: w.createdAt,
     })),
     appointments: appointmentRows.map((a) => ({
       id: a.id,
