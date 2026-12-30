@@ -85,8 +85,15 @@ appointmentRoutes.post("/", async (c) => {
     if (!Number.isNaN(parsed.getTime())) isoStart = parsed;
   }
 
-  // A confirmed booking comes from Cal.com; anything else is a request.
-  const status = bookingId ? "confirmed" : "requested";
+  // Appointment rows represent confirmed external bookings only. A failed or
+  // interrupted Cal.com request must not create a misleading local request.
+  if (!bookingId && !bookingUid) {
+    return c.json(
+      { error: "booking_not_confirmed", message: "A confirmed Cal.com booking is required." },
+      409
+    );
+  }
+  const status = "confirmed";
 
   // The same booking submitted twice (client retry, two devices) must not
   // create two rows.
