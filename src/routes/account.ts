@@ -16,6 +16,8 @@ import {
   appointment,
   registration,
   weightEntry,
+  pushToken,
+  resourceProgress,
 } from "../db/schema.js";
 import { eq, inArray } from "drizzle-orm";
 import { verifyPassword } from "../lib/password.js";
@@ -103,6 +105,25 @@ accountRoutes.get("/export", async (c) => {
     .from(appointment)
     .where(eq(appointment.userId, userId));
 
+  const resourceProgressRows = await db
+    .select()
+    .from(resourceProgress)
+    .where(eq(resourceProgress.userId, userId));
+
+  const pushTokenRows = await db
+    .select({
+      id: pushToken.id,
+      platform: pushToken.platform,
+      deviceId: pushToken.deviceId,
+      isActive: pushToken.isActive,
+      lastSeenAt: pushToken.lastSeenAt,
+      lastSuccessAt: pushToken.lastSuccessAt,
+      createdAt: pushToken.createdAt,
+      updatedAt: pushToken.updatedAt,
+    })
+    .from(pushToken)
+    .where(eq(pushToken.userId, userId));
+
   const registrationRows = await db
     .select()
     .from(registration)
@@ -161,6 +182,20 @@ accountRoutes.get("/export", async (c) => {
       isoStart: a.isoStart,
       createdAt: a.createdAt,
     })),
+    resourceProgress: resourceProgressRows.map((r) => ({
+      id: r.id,
+      slug: r.slug,
+      title: r.title,
+      type: r.type,
+      progress: r.progress,
+      lastViewedAt: r.lastViewedAt,
+      completedAt: r.completedAt,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+    })),
+    // Device push tokens are credentials and are intentionally excluded. The
+    // export contains only non-secret device registration metadata.
+    pushTokenRegistrations: pushTokenRows,
     registrations: registrationRows.map((r) => ({
       id: r.id,
       title: r.title,
