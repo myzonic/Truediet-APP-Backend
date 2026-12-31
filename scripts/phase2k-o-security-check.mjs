@@ -16,6 +16,8 @@ assert.match(auth, /!verificationRow\.identifier\.startsWith\("password_reset:"\
 assert.match(auth, /await drizzleDB\.delete\(verification\)\.where\(eq\(verification\.id, resetTokenRowId\)\)/);
 assert.match(account, /weightEntries:/);
 assert.match(account, /pushTokenRegistrations:/);
+assert.match(account, /emailVerification:/);
+assert.match(account, /Verification values are credentials and are never exported/);
 assert.match(account, /Device push tokens are credentials and are intentionally excluded/);
 assert.match(cal, /CAL_WEBHOOK_SECRET/);
 assert.match(cal, /x-cal-signature-256/);

@@ -18,6 +18,7 @@ import {
   weightEntry,
   pushToken,
   resourceProgress,
+  verification,
 } from "../db/schema.js";
 import { eq, inArray } from "drizzle-orm";
 import { verifyPassword } from "../lib/password.js";
@@ -59,6 +60,12 @@ accountRoutes.get("/export", async (c) => {
     .select()
     .from(preference)
     .where(eq(preference.userId, userId));
+  const emailVerificationRows = accountRow
+    ? await db
+        .select({ expiresAt: verification.expiresAt, createdAt: verification.createdAt })
+        .from(verification)
+        .where(eq(verification.identifier, `email_verification:${accountRow.email.toLowerCase()}`))
+    : [];
 
   const savedRows = await db
     .select({
@@ -140,6 +147,16 @@ accountRoutes.get("/export", async (c) => {
           createdAt: accountRow.createdAt,
         }
       : null,
+    // Verification values are credentials and are never exported. This
+    // metadata lets a user understand whether a pending verification exists
+    // without exposing a reusable link or token.
+    emailVerification: {
+      verified: Boolean(accountRow?.emailVerified),
+      pending: emailVerificationRows.map((row) => ({
+        createdAt: row.createdAt,
+        expiresAt: row.expiresAt,
+      })),
+    },
     profile: profileRow || null,
     savedContent: savedRows,
     messages: messageRows.map((m) => ({
