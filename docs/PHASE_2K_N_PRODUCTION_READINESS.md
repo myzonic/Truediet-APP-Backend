@@ -111,6 +111,17 @@ No values were read aloud, changed, or written to production.
 | N-SEC-009 | Product scope | Medium | BLOCKED BY OWNER INPUT | Decide scanner, media, support, admin and service workflows; owner. |
 | N-SEC-010 | Auth release | High | IMPLEMENTED, NOT FULLY TESTED | Run approved native QA against isolated environment and verify deployment configuration; QA/operator. |
 
+## Regression verification
+
+- **PASS:** backend unit/security suite, 98 tests.
+- **PASS:** migration/journal/recovery suite, 8 tests.
+- **PASS:** backend TypeScript and `git diff --check`.
+- **PASS:** frontend Jest, 5 suites / 10 tests, and TypeScript in the isolated dependency checkout corresponding to the M source.
+- **PASS:** frontend source-level readiness/route/export checks, 8 Node tests on the N branch.
+- **NOT RUN:** the 40-check isolated API integration harness in N. Its disposable embedded PostgreSQL could not initialize on this Windows sandbox (`initdb` restricted-token/path error) before any API request. The earlier Phase 2K-L result (40/40) is historical evidence, not counted as a new N execution.
+
+No failure was hidden or converted to a pass because of the infrastructure blocker.
+
 ## Final assessment
 
 Technical source and isolated-test coverage is substantial, but TrueDiet is **NOT READY for production**. Critical blockers remain in payments, email delivery, OAuth provider configuration, Cal.com sandbox verification, backup restore evidence, privacy/legal approval, clinical approval, and device QA.
