@@ -25,6 +25,8 @@ const QA_DB = process.env.QA_PG_DATABASE || 'truediet_qa';
 const API_PORT = Number(process.env.QA_API_PORT) || 3100;
 const externalQaUrl = process.env.TRUEDIET_QA_DATABASE_URL?.trim();
 const QA_URL = externalQaUrl || `postgresql://postgres:postgres@127.0.0.1:${QA_PG_PORT}/${QA_DB}`;
+const QA_EMAIL_TRANSPORT = process.env.QA_EMAIL_TRANSPORT ?? "json";
+const QA_EMAIL_VERIFICATION_ENABLED = process.env.QA_EMAIL_VERIFICATION_ENABLED ?? "false";
 export const QA_STAFF_KEY = 'qa-staff-key-not-a-production-secret';
 
 const parsedQaUrl = new URL(QA_URL);
@@ -202,8 +204,11 @@ api = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
     PORT: String(API_PORT),
     DIETITIAN_API_KEY: QA_STAFF_KEY,
     TRUSTED_ORIGINS: 'http://127.0.0.1:8082,http://localhost:8082',
-    // Never send real email from QA tests.
-    EMAIL_TRANSPORT: 'json',
+    // Never send real email from QA tests. Empty transport keeps synthetic
+    // accounts verified when verification is explicitly disabled; json can be
+    // selected by email-template tests that need rendered messages.
+    EMAIL_TRANSPORT: QA_EMAIL_TRANSPORT,
+    EMAIL_VERIFICATION_ENABLED: QA_EMAIL_VERIFICATION_ENABLED,
   },
   stdio: ['ignore', 'inherit', 'inherit'],
 });
